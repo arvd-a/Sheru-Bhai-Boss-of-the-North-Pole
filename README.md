@@ -8,15 +8,27 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 
 ![Sheru Bhai running and throwing cash at six-fingered elves near the grinning tree](docs/gameplay.jpg)
 
+| | |
+|---|---|
+| ![Sheru floating with his arms up inside a tornado of banknotes](docs/gangster-entry.jpg) | ![A huge Sheru seen from the ground, arms raised](docs/giant-bhai.jpg) |
+| **Gangster Entry** | **Giant Bhai** |
+| ![Sheru in white facing his copy in a black suit](docs/naqli-bhai.jpg) | ![Close-up of a grinning, sharp-toothed Santa](docs/uncanny-santa.jpg) |
+| **Naqli Bhai** | **Uncanny Santa** |
+
 ## How to play
 
-**Goal:** keep the tree alive for as many waves as you can. If its HP reaches zero, Sheru Bhai goes bankrupt. Normal enemies can't kill Sheru himself; they only knock him around and make him drop coins. Bosses can.
+**Goal:** protect the tree and survive as many waves as you can. There are two ways to lose:
+
+- **Bankrupt:** the tree's HP reaches zero.
+- **Outbid:** a boss empties Sheru's own health bar in a duel.
+
+Normal enemies can't kill Sheru. They only knock him around and make him drop coins.
 
 1. **Run and aim.** Sheru throws cash and gifts on his own. Point the mouse roughly at the enemies you want hit.
 2. **Collect coins.** Sold enemies drop them. Coins pay for Buy Orders.
 3. **Press B early.** You start with 30 coins and the first order costs 15. Type anything and it becomes a weapon for 32 seconds. Each order costs 5 more than the last.
 4. **Press Q when it glows.** Gangster Entry hits everything around you. Time stops while Sheru makes his entrance, so it is safe to use in a tight spot.
-5. **Pick an upgrade** between waves with 1, 2 or 3. You have 10 seconds.
+5. **Pick an upgrade** between waves with 1, 2 or 3. You have 10 seconds, then Sheru buys one at random.
 
 ### Controls
 
@@ -32,9 +44,10 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 | P or Esc | Pause |
 | M | Mute |
 | R | Restart after game over |
-| Enter or click | Skip the boss cutscene (Enter also skips Sheru's own scenes) |
+| Enter or click | Skip a boss's entrance or victory scene |
+| Enter | Skip Gangster Entry and giant mode scenes |
 
-**On a phone or tablet:** put your left thumb anywhere on the lower left to steer. Sheru aims and throws by himself, even while running away. Dash, Entry and Buy are on the right; tap Dash without steering to jump back from danger. Enemies and bosses are a bit weaker than on a computer. Landscape shows more of the arena.
+**On a phone or tablet:** put your left thumb anywhere on the lower left to steer. Sheru aims and throws by himself, even while running away. Dash, Entry and Buy are on the right; tap Dash without steering to jump back from danger. There is a pause button at the top right, and a tap skips boss scenes. Enemies and bosses are a bit weaker than on a computer. Landscape shows more of the arena.
 
 ### Enemies
 
@@ -43,31 +56,49 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 | Six-fingered elf | Fast and weak, comes in crowds |
 | Melting snowman | Slow and tough, leaves slippery puddles |
 | Spaghetti reindeer | Stops, shakes, then charges in a wobbly line |
-| Naqli Bhai | Boss on waves 3, 8, 13 and so on. A counterfeit Sheru in a black suit: throws fake cash, dashes and copies your Gangster Entry |
-| Uncanny Santa | Boss on every 5th wave. Throws glitchy gifts that explode |
+| Naqli Bhai | Boss on waves 3, 8, 13 and so on. "Naqli" means counterfeit: he is a copy of Sheru in a black suit |
+| Uncanny Santa | Boss on waves 5, 10, 15 and so on |
 
 ### Boss fights
 
-Boss waves are one-on-one duels. The bosses ignore the tree and hunt Sheru, and nothing else attacks.
+Boss waves are one-on-one duels, each with its own cutscene and music. The bosses hunt Sheru, the tree can't be hurt, and nobody else attacks.
 
-- Sheru gets his own health bar, full at the start of every duel. If it runs out, the game is over.
-- He gets a random free weapon that lasts for the whole fight.
-- Red circles on the ground show where an attack will land. Leave before they fill up, or dash through the hit.
+- Sheru gets his own health bar, full at the start of every duel.
+- He gets a random free weapon that lasts for the whole fight. A paid Buy Order is put aside and returned afterwards.
+- Red circles on the ground show where a big attack will land. Leave before they fill up, or dash through the hit.
 - Bosses drop coins as they lose health, and every coin heals Sheru by 1.
 - Below 45% health a boss gets angry: faster, with double leaps or double dashes.
-- Hide behind the tree to block Naqli Bhai's fake cash.
+
+| Boss | Attacks |
+|---|---|
+| Naqli Bhai | Throws fake cash, dashes at you, and charges his own Naqli Entry. Hide behind the tree to block the cash, or shred it with a dash |
+| Uncanny Santa | Stomps, leaps onto your position, and throws glitchy gifts that explode around you |
+
+### Upgrades
+
+You are offered 3 of these after every wave:
+
+| Upgrade | Effect |
+|---|---|
+| Gold chain magnet | Coins fly to you from twice as far |
+| Bigger wallet | Every throw hits 30% harder |
+| Double throw | One more projectile per throw |
+| Mall security | A guard patrols the tree and throws donuts (up to 3) |
+| Cutting chai | Throw 20% faster |
+| Italian shoes | Run 12% faster |
+| Tree insurance | Heal the tree by 60 and raise its max HP by 20 |
 
 ### Tips
 
-- Shoot Santa's gifts before they go off. The blast then hurts his side instead of your tree.
+- Shoot Santa's gifts before they go off. The blast then hurts him instead of you.
 - Go for reindeer while they shake. That is your warning before the charge.
 - Every ornament helps: they raise the tree's HP and your throw speed, up to 150 ornaments.
 - Use the radar in the corner to spot enemies attacking the far side of the tree.
-- Save Gangster Entry for a crowd at the tree, or for Santa.
+- Save Gangster Entry for a crowd at the tree, or use it in a duel when you need a breather.
 
 ### Chaos events
 
-Every 18 to 25 seconds something goes wrong for 12 seconds: low gravity, a blackout, surge pricing (double score), enemies from all sides, a slippery floor, a giant Sheru, or mandatory disco. Sometimes two hit at once. That is Chaos Mode, worth triple score.
+Every 18 to 25 seconds something goes wrong for 12 seconds: low gravity, a blackout, surge pricing (double score), enemies from all sides, a slippery floor, a giant Sheru, or mandatory disco. Sometimes two hit at once. That is Chaos Mode, worth triple score. Only low gravity, blackout, surge pricing and the slippery floor can happen during a boss fight.
 
 ## Run it locally
 
@@ -103,7 +134,7 @@ worker.js        Cloudflare Worker proxy for AI Buy Orders
 wrangler.toml    worker settings and rate limit
 models/          the six 3D models (.glb); Naqli Bhai reuses Sheru's
 sounds/          song clips for the big moments (.mp3)
-docs/            README images
+docs/            README screenshots
 ```
 
 If a model is missing, the game builds a low-poly stand-in, so it always runs. If a sound clip is missing, it uses a built-in sound instead.
@@ -121,8 +152,8 @@ Useful settings in `CONFIG`:
 | `CHAOS.stackChance` | How often Chaos Mode happens |
 | `DUEL` | Boss fights: Sheru's health, coin healing, boss growth |
 | `TOUCH` | Difficulty on phones and tablets; 1 means the same as desktop |
-| `CINEMATICS` | Set to `false` to skip the Gangster Entry and giant mode scenes |
-| `BOSS_INTRO` | Set to `false` to turn off the boss cutscenes |
+| `CINEMATICS` | Set to `false` to remove the Gangster Entry, giant mode and defeat scenes |
+| `BOSS_INTRO` | Set to `false` to remove the boss entrance scenes |
 | `WAVES.naqliOn` | When Naqli Bhai appears; -1 removes him |
 | `CLIPS` | Song files and their volumes |
 | `FLEX` | How bendy the characters are: 0 is stiff, 1.4 is rubbery |
@@ -130,6 +161,8 @@ Useful settings in `CONFIG`:
 ## How it works
 
 - The models have no skeletons. A vertex shader bends them around joint positions set in `CONFIG.MODELS`, which gives walking, throwing and wobbling at little cost.
+- The cutscenes are played live in the game world with scripted cameras, so there are no video files.
+- Naqli Bhai is Sheru's model with the suit dyed black in the shader.
 - Enemies, projectiles, coins and particles are pooled and instanced, so large crowds need few draw calls.
 - The jingle and sound effects are generated with WebAudio. Four song clips in `sounds/` play for Gangster Entry, giant mode, Naqli Bhai and Uncanny Santa.
 
