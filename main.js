@@ -537,7 +537,7 @@ function bindInput() {
     else if (e.code === 'KeyL') { if (input.locked) document.exitPointerLock(); else renderer.domElement.requestPointerLock(); }
     else if (e.code.startsWith('Digit')) choosePower(+e.code.slice(5) - 1);
   });
-  addEventListener('pointerdown', e => { if (cut.on && cut.boss && !game.paused && cut.t > 0.5 && !e.target.closest('button')) endCutscene(); });
+  addEventListener('pointerdown', e => { if (cut.on && (cut.boss || cut.foe) && !game.paused && cut.t > 0.8 && !e.target.closest('button')) endCutscene(); });
   addEventListener('keyup', e => input.keys.delete(e.code));
   addEventListener('blur', () => { input.keys.clear(); if (game.state === 'play' && $('buy').hidden) setPaused(true); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && game.state === 'play' && $('buy').hidden) setPaused(true); });
@@ -820,7 +820,7 @@ let crowd = false; // true while Gangster Entry hits everybody at once
 const scoreMult = () => chaos.active.length > 1 ? CONFIG.CHAOS.stackMult : chaos.on.surge ? CONFIG.CHAOS.surgeMult : 1;
 const midY = e => e.y + (e.type === 'santa' ? 3.4 : e.type === 'naqli' ? 2.1 : e.type === 'gift' ? 0.7 : 1.3);
 function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
-  if (!e.active) return;
+  if (!e.active || stats.lostTo || game.dying > 0) return; // the fight is already lost
   e.hp -= dmg; e.flash = 1; e.lagV += rand(-1.6, 1.6); e.bowV -= Math.min(7, 1.5 + dmg * 0.06);
   const resist = e.def.boss ? 0.07 : e.type === 'snowman' ? 0.4 : 1;
   const lift = chaos.on.gravity ? 1.8 : 1;
@@ -914,17 +914,21 @@ function bumpHero(dx, dz, force) {
 }
 // Only boss attacks take health, and only during a duel. A dash or a fresh hit makes him untouchable for a moment.
 function hurtHero(base, dx, dz, force, grace = 0.85) {
-  if (!wave.duel || hero.safe > 0 || hero.dash > 0 || game.dying > 0) return false;
+  if (!wave.duel || stats.lostTo || hero.safe > 0 || hero.dash > 0 || game.dying > 0) return false;
   const dmg = Math.round(base * (1 + Math.max(0, wave.n - 3) * CONFIG.DUEL.dmgGrowth) * ease('heroDamage'));
   hero.hp -= dmg; hero.vx = dx * force; hero.vz = dz * force; hero.stun = force > 12 ? 0.24 : 0.1; hero.safe = grace; hero.punch = 1; if (force > 12) hero.vy = 5;
   popup(hero.x, 4.2, hero.z, '-' + dmg, '#ff5a6a', 36); burst(hero.x, 2, hero.z, 12, 0xff3b4f, 8, 0.24); ui.hurt = Math.min(0.85, ui.hurt + 0.4); shake(0.45); hitstop(0.05); sfx('thud');
   if (hero.hp <= 0) {
-    hero.hp = 0; stats.lostTo = wave.boss.type; game.dying = 1.6; slowmo(0.2, 1.5); shake(1); sfx('boom'); sfx('over');
-    announce('Outbid!', BOSS_CARDS[wave.boss.type].name + ' owns the North Pole now'); burst(hero.x, 2, hero.z, 90, 0x54d67a, 15, 0.34);
+    hero.hp = 0; stats.lostTo = wave.boss.type; shake(1); sfx('boom'); sfx('over');
+    for (const list of [shots, specials, fakes, coins]) for (const o of list) o.life = 0;
+    for (const o of specials) o.group.visible = false;
+    for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
+    burst(hero.x, 2, hero.z, 90, 0x54d67a, 15, 0.34);
+    if (CONFIG.CINEMATICS) startDefeat(); else { game.dying = 1.6; slowmo(0.2, 1.5); announce('Outbid!', BOSS_CARDS[wave.boss.type].name + ' owns the North Pole now'); }
   }
   return true;
 }
-function healHero(n) { if (wave.duel && hero.hp < CONFIG.DUEL.heroHp) { hero.hp = Math.min(CONFIG.DUEL.heroHp, hero.hp + n); popup(hero.x, 4, hero.z, '+' + n, '#54d67a', 22); } }
+function healHero(n) { if (wave.duel && !stats.lostTo && hero.hp < CONFIG.DUEL.heroHp) { hero.hp = Math.min(CONFIG.DUEL.heroHp, hero.hp + n); popup(hero.x, 4, hero.z, '+' + n, '#54d67a', 22); } }
 function dash() {
   if (game.state !== 'play' || game.paused || cut.on || hero.dashCd > 0 || hero.stun > 0) return;
   readMove();
@@ -1078,7 +1082,7 @@ const BOSS_CARDS = {
 const CUTS = { boots: 0, face: 1.7, slam: 3.2, hero: 5.2, end: 6.7 }; // start of each shot, in seconds
 const WALK_FROM = 43, WALK_TO = 35, LAND_AT = 29;
 const SHERU_LINES = ['How much for the beard?', 'Wrap him. I will take two.', 'Nice sack. Is it for sale?', 'Bhai does not do refunds.', 'Ho ho... how much?'];
-const cut = { on: false, t: 0, boss: null, angle: 0, landed: false, shot: '', kind: '', step: 0, name: '', text: '', dx: 0, dz: 0, roll: 0 };
+const cut = { on: false, t: 0, boss: null, angle: 0, landed: false, shot: '', kind: '', step: 0, name: '', text: '', foe: null, dx: 0, dz: 0, roll: 0 };
 function startCutscene(boss, angle) {
   Object.assign(cut, { on: true, kind: boss.type, t: 0, boss, angle, landed: false, shot: '' });
   document.body.classList.add('cut'); $('bossCard').className = boss.type; $('bossCard').children[0].textContent = BOSS_CARDS[boss.type].name; $('bossCard').children[1].textContent = BOSS_CARDS[boss.type].text; $('bars').classList.add('on'); $('hurt').style.opacity = ui.hurt = 0; $('banner').classList.remove('slam');
@@ -1091,7 +1095,7 @@ function startCutscene(boss, angle) {
 const ENTRY = { face: 0, rise: 0.62, drop: 1.66, end: 1.82 };
 const GROW = { wake: 0, grow: 0.8, stomp: 2.25, end: 3.35 }, GROW_AT = [0.8, 1.25, 1.7], GROW_TO = [1.35, 1.8, 2.3];
 function startFilm(kind, name, text) {
-  Object.assign(cut, { on: true, kind, t: 0, boss: null, landed: false, shot: '', step: 0, dx: -Math.sin(cam.yaw), dz: -Math.cos(cam.yaw), name, text });
+  Object.assign(cut, { on: true, kind, t: 0, boss: null, landed: false, shot: '', step: 0, foe: null, dx: -Math.sin(cam.yaw), dz: -Math.cos(cam.yaw), name, text });
   document.body.classList.add('cut', 'film'); $('bars').classList.add('on'); $('banner').classList.remove('slam'); $('caption').textContent = '';
   const card = $('bossCard'); card.className = kind; card.children[0].textContent = name; card.children[1].textContent = text;
   hero.dash = 0; hero.vx = hero.vz = 0; if (kind === 'entry') Object.assign(storm, { on: true, t: -ENTRY.rise, out: -1, x: hero.x, z: hero.z });
@@ -1109,6 +1113,26 @@ function updateEntryFilm(dt) {
   if (shot === 'face') poseSheru(0, 0, 0.34 - Math.min(1, t / 0.45) * 0.42, 0, 0); // head down, then a slow look up
   else poseSheru(up * (1 - fall * fall), shot === 'rise' ? 1.01 + Math.min(1, k * 2.4) : 1.8, shot === 'rise' ? -0.12 : 0.3, 0, 0);
   if (Math.random() < dt * 70) { const a = rand(TAU), r = rand(1, 4); burst(hero.x + Math.sin(a) * r, 0.2, hero.z + Math.cos(a) * r, 1, 0xffd23c, 1, 0.13, -9); } // gold dust floats up
+}
+// Sheru hits the snow, the boss celebrates, and only then does the game end.
+const DEFEAT = { hit: 0, fall: 0.45, gloat: 1.15, end: 4.2 };
+const GLOATS = { naqli: ['Like I said. The original.', 'I will keep the suit.', 'Send me the invoice.'], santa: ['HO. HO. SOLD.', 'YOU ARE ON THE LIST NOW.', 'NO RETURNS. EVER.'] };
+function startDefeat() {
+  const e = wave.boss; startFilm('outbid', 'Outbid', BOSS_CARDS[e.type].name + ' owns the North Pole now'); cut.foe = e;
+  let dx = e.x - hero.x, dz = e.z - hero.z; const l = Math.hypot(dx, dz) || 1, gap = e.type === 'santa' ? 7.5 : 5; dx /= l; dz /= l;
+  if (Math.hypot(hero.x + dx * gap, hero.z + dz * gap) < CONFIG.ARENA.treeRadius + e.def.radius + 0.8) { const r = Math.hypot(hero.x, hero.z) || 1; dx = hero.x / r; dz = hero.z / r; }
+  cut.dx = dx; cut.dz = dz; e.x = hero.x + dx * gap; e.z = hero.z + dz * gap; e.y = e.freeze = e.flash = e.bow = e.lag = e.run = 0; e.yaw = Math.atan2(-dx, -dz); e.state = 0;
+}
+function updateDefeatFilm(dt) {
+  const t = cut.t, D = DEFEAT, e = cut.foe, shot = t < D.fall ? 'hit' : t < D.gloat ? 'fall' : 'gloat';
+  if (t >= D.end) { endCutscene(); return; }
+  if (shot !== cut.shot) { cut.shot = shot; if (shot === 'gloat') { $('bossCard').hidden = false; $('caption').textContent = BOSS_CARDS[e.type].name + ': "' + pick(GLOATS[e.type]) + '"'; } }
+  const k = clamp((t - D.fall) / 0.45, 0, 1), down = k * k, bounce = k >= 1 ? Math.abs(Math.sin((t - D.fall - 0.45) * 9)) * Math.exp(-(t - D.fall - 0.45) * 5) * 0.22 : 0;
+  poseSheru(down * 0.45 * hero.scale, k < 1 ? 1 + down * 0.7 : 1.5, shot === 'hit' ? 0.4 : -0.1, 0, shot === 'hit' ? 0.05 : 0);
+  heroRoot.rotation.x = -(down - bounce) * 1.5; // flat on his back
+  if (k >= 1 && !cut.landed) { cut.landed = true; shake(0.8); sfx('thud', 0); burst(hero.x - cut.dx * 1.5, 0.2, hero.z - cut.dz * 1.5, 40, 0xffffff, 9, 0.3); burst(hero.x, 0.6, hero.z, 30, 0xffd23c, 9, 0.2); }
+  const beat = (t - D.gloat) * 5; e.phase += dt * 3; e.hand = 1;
+  if (shot === 'gloat') { e.lunge = 0.7 + Math.sin(beat) * 0.3; e.y = Math.abs(Math.sin(beat * 0.6)) * 0.25; if (Math.random() < dt * 40) burst(e.x + rand(-4, 4), rand(5, 9), e.z + rand(-4, 4), 1, pick([0xff2438, 0xffc21a, 0x2a1a22]), 3, 0.22, 6); }
 }
 function updateGrowFilm(dt) {
   const t = cut.t, G = GROW, before = t - dt, shot = t < G.grow ? 'wake' : t < G.stomp ? 'grow' : 'stomp';
@@ -1139,6 +1163,7 @@ function endCutscene(fight = true) {
     const { kind, landed } = cut; cut.on = false; document.body.classList.remove('cut', 'film'); $('bossCard').hidden = true; $('caption').textContent = ''; $('bars').classList.remove('on');
     hero.y = hero.vy = 0; hero.yaw = Math.atan2(-cut.dx, -cut.dz); hero.hips = 0; clock.last = performance.now();
     if (!fight) { storm.on = false; return; }
+    if (kind === 'outbid') { gameOver(); return; }
     if (kind === 'entry') { entryBlast(); return; }
     hero.scale = GROW_TO[2]; hero.safe = Math.max(hero.safe, 1); if (!landed) giantStomp();
     if (chaos.active.length > 1) announceChaos();
@@ -1176,7 +1201,7 @@ function updateFaceoff(dt) {
   if (flick > 0.5 && Math.random() < dt * 40) burst(hero.x + cut.dz * 1.1, 3, hero.z - cut.dx * 1.1, 1, 0x54d67a, 2.5, 0.13, 6);
 }
 function updateCutscene(dt) {
-  if (!cut.boss) { cut.t += dt; if (cut.kind === 'entry') updateEntryFilm(dt); else updateGrowFilm(dt); return; }
+  if (!cut.boss) { cut.t += dt; if (cut.kind === 'entry') updateEntryFilm(dt); else if (cut.kind === 'outbid') updateDefeatFilm(dt); else updateGrowFilm(dt); return; }
   if (cut.boss.type === 'naqli') { cut.t += dt; game.time += dt; updateFaceoff(dt); return; }
   const e = cut.boss, before = Math.floor(e.phase / Math.PI); cut.t += dt; game.time += dt;
   const t = cut.t, shot = t < CUTS.face ? 'boots' : t < CUTS.slam ? 'face' : t < CUTS.hero ? 'slam' : 'hero';
@@ -1219,6 +1244,10 @@ function cutsceneCamera(rdt) {
     if (cut.shot === 'face') orbit(0.35 - t * 0.25, (3.9 - t * 0.9) * size, 1.9 * size, 2.5 * size, 38, -0.06, 17);
     else if (cut.shot === 'rise') orbit(0.35 + k * k * (3 - 2 * k) * (TAU - 0.2), (5.6 + k * 1.6) * size, 0.8 + k * 1.6, hero.y + 1.7 * size, 56, 0.08 * Math.sin(k * Math.PI), 34);
     else orbit(0, 11 * size, 3.2, 1.6, 66, 0, 26);
+  } else if (cut.kind === 'outbid') { // from the snow beside Sheru, looking up at the winner
+    const f = cut.foe, tall = CONFIG.MODELS[f.type].height, k = clamp((t - DEFEAT.gloat) / 1.2, 0, 1), side = cut.shot === 'hit' ? 3.4 : 2.6 - k * 0.8, back = 4.6 - k * 1.6;
+    _v.set(hero.x - cut.dx * back - cut.dz * side, 1.5 - k * 0.6, hero.z - cut.dz * back + cut.dx * side); cam.pos.lerp(_v, 1 - Math.exp(-9 * rdt));
+    _v.set(hero.x + (f.x - hero.x) * (0.45 + k * 0.45), 1.3 + k * (tall * 0.55 - 1.3), hero.z + (f.z - hero.z) * (0.45 + k * 0.45)); cam.look.lerp(_v, 1 - Math.exp(-9 * rdt)); view(54, -0.05 * k);
   } else if (cut.kind === 'giant') {
     if (cut.shot === 'wake') orbit(-0.3 + t * 0.2, 3.9 - t * 1.2, 2.1, 2.5, 38, 0.05, 15);
     else if (cut.shot === 'grow') orbit(-0.15 + (t - GROW.grow) * 0.28, 4 + size * 1.7, 0.35, size * 1.75, 60, -0.06, 13); // from the floor, looking up
@@ -1734,7 +1763,7 @@ const mood = { dark: 0, disco: 0, surge: 0, slip: 0 };
 function updateMood(rdt) {
   const on = chaos.on, live = game.state === 'play';
   for (const [k, v] of [['dark', on.blackout], ['disco', on.disco], ['surge', on.surge], ['slip', on.slippery]]) mood[k] = damp(mood[k], live && v ? 1 : 0, 5, rdt);
-  if (cut.on && !cut.boss) { mood.dark = 0.8; mood.surge = cut.kind === 'giant' ? 0.55 : 0; }
+  if (cut.on && !cut.boss) { mood.dark = 0.8; mood.surge = cut.kind === 'giant' ? 0.55 : cut.kind === 'outbid' ? 0.9 : 0; }
   else if (cut.on) { const calm = cut.shot === 'hero' || cut.shot === 'reply'; mood.dark = calm ? 0.4 : cut.shot === 'stand' ? 0.55 : 0.8; mood.surge = calm ? 0.2 : cut.shot === 'stand' ? 0.6 : 0.9; }
   const star = cut.boss && cut.on && cut.shot !== 'hero' && cut.shot !== 'reply' ? cut.boss : hero; // who gets the spotlight
   const d = 1 - mood.dark * 0.93, t = game.real;
@@ -1774,7 +1803,7 @@ function drawEntities() {
   const dance = chaos.on.disco ? Math.sin(game.time * 9) : 0;
   for (const e of enemies) {
     if (!e.active) continue;
-    if (cut.on && !cut.boss && Math.hypot(e.x - camera.position.x, e.z - camera.position.z) < e.def.radius + 2.6) continue; // the scene camera would fly through them
+    if (cut.on && !cut.boss && e !== cut.foe && Math.hypot(e.x - camera.position.x, e.z - camera.position.z) < e.def.radius + 2.6) continue; // the scene camera would fly through them
     const p = e.phase, sin = Math.sin(p), z = e.size; let rx = 0, rz = 0, ry = e.yaw, y = e.y, sx = 1, sy = 1, ox = 0, act = 0, twist = 0;
     if (e.type === 'elf') { rz = sin * 0.07; y += Math.abs(Math.cos(p)) * 0.13 * e.run; rx = 0.08 + e.lunge * 0.25; act = Math.max(e.lunge, e.run * (0.32 + 0.22 * Math.sin(p * 0.5 + e.uid))); }
     else if (e.type === 'snowman') { const melt = e.hp / e.maxHp; sy = 0.5 + 0.5 * melt; sx = 1.32 - 0.32 * melt; rz = sin * 0.04; rx = e.lunge * 0.15; act = e.lunge; }
@@ -1884,7 +1913,8 @@ function gameOver() {
   if (input.locked) document.exitPointerLock();
   const record = game.score > ui.best;
   if (record) { ui.best = game.score; try { localStorage.setItem('sheru-best', String(ui.best)); } catch { /* storage blocked: the best score just lasts for this visit */ } }
-  $('finalScore').textContent = game.score.toLocaleString('en'); $('finalBest').textContent = record ? `New best score! You reached wave ${wave.n}` : `Best: ${ui.best.toLocaleString('en')}. You reached wave ${wave.n}`;
+  $('finalScore').textContent = game.score.toLocaleString('en'); $('finalBest').textContent = record ? `Your highest score so far. You reached wave ${wave.n}` : `Best: ${ui.best.toLocaleString('en')}. You reached wave ${wave.n}`;
+  $('overTitle').textContent = stats.lostTo ? 'Outbid' : 'Bankrupt'; $('lostLine').textContent = stats.lostTo ? BOSS_CARDS[stats.lostTo].name + ' won. Sheru Bhai lost.' : 'The tree is gone. Sheru Bhai lost.';
   $('verdict').textContent = verdict(); $('hud').hidden = true; $('touch').hidden = true; $('buy').hidden = true; $('over').hidden = false; $('again').focus();
 }
 function startGame() {
