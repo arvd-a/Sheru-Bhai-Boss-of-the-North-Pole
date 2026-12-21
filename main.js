@@ -46,7 +46,7 @@ const CONFIG = {
   MAX_ENEMIES: 60,
   // Santa comes on waves 5, 10, 15. Naqli Bhai comes naqliOn waves into each set of five: 3, 8, 13. Set naqliOn to -1 to fire him.
   WAVES: { base: 9, perWave: 5, max: 100, interval: 0.95, intervalStep: 0.07, minInterval: 0.2, hpGrowth: 0.13, hpCompound: 1.06, dmgGrowth: 0.06, speedGrowth: 0.025, bossEvery: 5, naqliOn: 3, shopTime: 10 },
-  CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3 },
+  CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3, giantWave: 2 }, // giantWave: Giant Bhai is guaranteed here, once per run
   ULT: { startCharge: 45, radius: 21, damage: 170, slowmo: 0.22, slowTime: 1.15 },
   BUY: { cost: 15, costStep: 5, startCoins: 30, duration: 32, maxChars: 40 },
   CINEMATICS: true,           // false = Gangster Entry and giant mode happen instantly
@@ -1008,7 +1008,7 @@ function startWave(n) {
     stopClip('entry', 0.3); // his music, his moment
     if (CONFIG.BOSS_INTRO) startCutscene(wave.boss, a); else { shake(0.6); startDuel(); }
   }
-  else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); }
+  else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); if (n >= CONFIG.CHAOS.giantWave && !chaos.metGiant) chaos.timer = Math.min(chaos.timer, 4); }
 }
 const WAVE_LINES = ['They brought their own fingers', 'Everything must go. Especially them.', 'The slop is restocking', 'Hostile takeover in progress', 'Terms and conditions are attacking', 'Now with 20% more antlers'];
 // Every boss fight starts with full health and a surprise weapon that lasts until he is beaten.
@@ -1281,14 +1281,24 @@ const CHAOS_EVENTS = {
   disco:    { name: 'Mandatory disco', text: 'They must dance. It is policy.' },
 };
 const CHAOS_IDS = Object.keys(CHAOS_EVENTS);
-const chaos = { active: [], on: {}, last: [], timer: 0, left: 0 };
+const chaos = { active: [], on: {}, last: [], deck: [], metGiant: false, timer: 0, left: 0 };
+// Events come from a shuffled deck, so all of them turn up before any comes round again. The star event is never left to luck.
+function drawChaos(taken) {
+  const fresh = id => !chaos.last.includes(id) && !taken.includes(id);
+  if (wave.duel) return pick(CONFIG.DUEL.chaos.filter(fresh));
+  const early = wave.n < CONFIG.CHAOS.giantWave, allowed = id => fresh(id) && !(early && id === 'giant');
+  if (!chaos.deck.some(allowed)) chaos.deck.push(...shuffle(CHAOS_IDS.filter(id => !chaos.deck.includes(id))));
+  const at = !early && !chaos.metGiant && fresh('giant') ? chaos.deck.indexOf('giant') : chaos.deck.findIndex(allowed), id = chaos.deck.splice(at, 1)[0];
+  if (id === 'giant') chaos.metGiant = true;
+  return id;
+}
 function updateChaos(dt) {
   if (chaos.active.length) { chaos.left -= dt; if (chaos.left <= 0) endChaos(); }
   if (wave.phase !== 'fight') return;
   chaos.timer -= dt;
   if (chaos.timer > 0 || chaos.active.length) return;
-  const C = CONFIG.CHAOS, options = shuffle((wave.duel ? CONFIG.DUEL.chaos : CHAOS_IDS).filter(id => !chaos.last.includes(id))), stacked = Math.random() < C.stackChance;
-  startChaos(options.slice(0, stacked ? 2 : 1));
+  const C = CONFIG.CHAOS, ids = [drawChaos([])]; if (Math.random() < C.stackChance) ids.push(drawChaos(ids));
+  startChaos(ids);
   chaos.timer = rand(C.minGap, C.maxGap);
 }
 function startChaos(ids) {
@@ -1932,7 +1942,7 @@ function startGame() {
   for (const g of guards) { g.active = false; g.x = g.z = 0; g.root.visible = false; }
   ornaments.length = 0; freeSpots = shuffle(Array.from({ length: CONFIG.ORNAMENT.max }, (_, i) => i));
   weapon.item = weapon.duel = weapon.saved = null; wave.duel = false; for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
-  endChaos(); chaos.last = []; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
+  endChaos(); chaos.last = []; chaos.deck = []; chaos.metGiant = false; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
   for (const id of ['title', 'over', 'paused', 'buy']) $(id).hidden = true;
   $('hud').hidden = false; $('touch').hidden = !input.touch; document.activeElement.blur(); clock.last = performance.now();
   startWave(1); announce('Buy the North Pole', 'Protect the tree from the slop');

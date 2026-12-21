@@ -98,7 +98,7 @@ You are offered 3 of these after every wave:
 
 ### Chaos events
 
-Every 18 to 25 seconds something goes wrong for 12 seconds: low gravity, a blackout, surge pricing (double score), enemies from all sides, a slippery floor, a giant Sheru, or mandatory disco. Sometimes two hit at once. That is Chaos Mode, worth triple score. Only low gravity, blackout, surge pricing and the slippery floor can happen during a boss fight.
+Every 18 to 25 seconds something goes wrong for 12 seconds: low gravity, a blackout, surge pricing (double score), enemies from all sides, a slippery floor, a giant Sheru, or mandatory disco. Sometimes two hit at once. That is Chaos Mode, worth triple score. Giant Bhai always appears early in wave 2, and every event turns up before any of them comes round again. Only low gravity, blackout, surge pricing and the slippery floor can happen during a boss fight.
 
 ## Run it locally
 
@@ -150,6 +150,7 @@ Useful settings in `CONFIG`:
 | `WAVES.hpCompound` | How hard late waves get |
 | `GUN.interval` | Throw speed |
 | `CHAOS.stackChance` | How often Chaos Mode happens |
+| `CHAOS.giantWave` | The wave where Giant Bhai is guaranteed |
 | `DUEL` | Boss fights: Sheru's health, coin healing, boss growth |
 | `TOUCH` | Difficulty on phones and tablets; 1 means the same as desktop |
 | `CINEMATICS` | Set to `false` to remove the Gangster Entry, giant mode and defeat scenes |
