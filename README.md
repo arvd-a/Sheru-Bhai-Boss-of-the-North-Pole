@@ -32,6 +32,7 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 | P or Esc | Pause |
 | M | Mute |
 | R | Restart after game over |
+| Enter or click | Skip the boss cutscene |
 
 On touch screens, use the left stick to move and the Dash, Entry and Buy buttons on the right.
 
@@ -42,7 +43,7 @@ On touch screens, use the left stick to move and the Dash, Entry and Buy buttons
 | Six-fingered elf | Fast and weak, comes in crowds |
 | Melting snowman | Slow and tough, leaves slippery puddles |
 | Spaghetti reindeer | Stops, shakes, then charges in a wobbly line |
-| Uncanny Santa | Boss on every 5th wave. Throws glitchy gifts that explode |
+| Uncanny Santa | Boss on every 5th wave, with his own cutscene. Throws glitchy gifts that explode |
 
 ### Tips
 
@@ -102,6 +103,7 @@ Useful settings in `CONFIG`:
 | `WAVES.hpCompound` | How hard late waves get |
 | `GUN.interval` | Throw speed |
 | `CHAOS.stackChance` | How often Chaos Mode happens |
+| `BOSS_INTRO` | Set to `false` to turn off the boss cutscene |
 | `CLIPS` | Song files and their volumes |
 | `FLEX` | How bendy the characters are: 0 is stiff, 1.4 is rubbery |
 

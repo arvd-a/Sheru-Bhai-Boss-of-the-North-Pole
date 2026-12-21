@@ -76,6 +76,18 @@ kbd { display: inline-block; min-width: 1.9em; padding: .05em .45em; text-align:
 #bars.on::before, #bars.on::after { transform: none; }
 #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 130px 30px var(--red); }
 
+/* ---------- Boss cutscene ---------- */
+.cut #hud, .cut #touch { display: none; }
+#cutUi { position: fixed; inset: 0; pointer-events: none; display: none; }
+.cut #cutUi { display: block; }
+#caption { position: absolute; left: 6%; right: 6%; bottom: 3.2%; text-align: center; font-size: clamp(16px, 2.1vw, 26px); font-weight: 800; }
+#skip { position: absolute; right: 22px; top: 3.4%; font-size: 15px; opacity: .8; }
+#bossCard { position: absolute; left: 0; right: 0; bottom: 15%; text-align: center; animation: slam 2s both; }
+#bossCard b { display: block; font: clamp(40px, 9.5vw, 138px)/.9 var(--sign); color: #fff; text-shadow: -5px 0 0 #ff2a4f, 5px 0 0 #35e0ff, 0 10px 0 #000; animation: glitch .9s steps(1) infinite; }
+#bossCard span { display: inline-block; margin-top: 14px; padding: 3px 18px; background: var(--red); font-size: clamp(16px, 2vw, 26px); font-weight: 800; }
+@keyframes glitch { 0%, 100% { transform: none; } 12% { transform: translate(-9px, 3px) skewX(-8deg); text-shadow: -14px 0 0 #ff2a4f, 12px 0 0 #35e0ff, 0 10px 0 #000; }
+  18% { transform: none; } 55% { transform: translate(7px, -2px) skewX(5deg); text-shadow: 10px 0 0 #ff2a4f, -13px 0 0 #35e0ff, 0 10px 0 #000; } 61% { transform: none; } }
+
 /* ---------- Shopping Break ---------- */
 #shop { position: absolute; left: 0; right: 0; bottom: 96px; text-align: center; }
 #shop h2 { font: 26px var(--sign); color: var(--gold); text-shadow: 0 3px 0 var(--red-deep); }
@@ -139,7 +151,7 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   #score { font-size: 22px; } #wave { font-size: 16px; }
 }
 @media (max-height: 640px) { .keys { margin-top: 14px; gap: 5px 10px; } .lede { margin: 10px 0 14px; } h1 { font-size: clamp(40px, 13vh, 90px); } }
-@media (prefers-reduced-motion: reduce) { .slot.ready { animation: none; box-shadow: 0 0 16px var(--gold); } }
+@media (prefers-reduced-motion: reduce) { .slot.ready { animation: none; box-shadow: 0 0 16px var(--gold); } #bossCard b { animation: none; } }
 </style>
 </head>
 <body>
@@ -171,6 +183,12 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
     <button class="slot" id="ultSlot"><kbd>Q</kbd> Gangster Entry<small id="ultText"></small><i></i></button>
     <button class="slot" id="buySlot"><kbd>B</kbd> <span id="buyName">Buy Order</span><small id="buyInfo"></small><i></i></button>
   </div>
+</div>
+
+<div id="cutUi">
+  <div id="skip"><kbd>Enter</kbd> or click to skip</div>
+  <div id="bossCard" hidden><b>Uncanny Santa</b><span>He sees you when you're shopping</span></div>
+  <div id="caption"></div>
 </div>
 
 <div id="touch" hidden>

@@ -12,7 +12,7 @@ const CONFIG = {
   FLEX: 1,                    // how far bodies bend, 0 = stiff statues, 1.4 = rubber
   MODELS: {                   // height = target height in metres, yaw = turn the model so it faces +Z
     // rig = where the joints are, as fractions of the height: hip, knee, shoulder, neck, then arm start (distance from the centre line), arm blend width, lowest hand, and how far arms slope away from the body
-    sheru:    { file: 'sheru.glb',      height: 3.1,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.46, 0.25, 0.78, 0.82, 0.118, 0.025, 0.29, 0.1] },
+    sheru:    { file: 'sheru.glb',      height: 3.1,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.46, 0.25, 0.78, 0.82, 0.118, 0.03, 0.29, 0.035] },
     elf:      { file: 'elf.glb',        height: 2.1,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.40, 0.21, 0.66, 0.72, 0.10, 0.03, 0.28, 0.20] },
     snowman:  { file: 'snowman.glb',    height: 3.0,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.10, 0.05, 0.56, 0.66, 0.17, 0.04, 0.24, 0.08] },
     reindeer: { file: 'reindeer.glb',   height: 3.0,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.40, 0.19, 0.55, 0.60, 0.30, 0.05, 0.50] },
@@ -37,6 +37,7 @@ const CONFIG = {
   CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3 },
   ULT: { startCharge: 45, radius: 21, damage: 170, slowmo: 0.22, slowTime: 1.15 },
   BUY: { cost: 15, costStep: 5, startCoins: 30, duration: 32, maxChars: 40 },
+  BOSS_INTRO: true,           // false = Santa walks in without the cutscene
   CLIPS: {                    // files in ./sounds. A missing file falls back to the built-in synth sound
     entry: { file: 'gangster_entry.mp3', volume: 1 },
     giant: { file: 'giant_mode.mp3',     volume: 0.85 },
@@ -235,7 +236,7 @@ void flex(vec3 pos, vec3 nor) {
   vec3 o = pos / fHeight; flexP = o; flexN = nor;
   float ph = aPoseA.x, run = aPoseA.y * fPower, act = aPoseA.z, lag = aPoseA.w * fPower, twist = aPoseB.x * fPower, bow = aPoseB.y * fPower, live = aPoseB.z * fPower;
   float hip = fJoint.x, knee = fJoint.y, sh = fJoint.z, neck = fJoint.w, side = o.x > 0. ? 1. : -1.;
-  float inner = fArm.x + max(0., sh - o.y) * fArm.w, arm = smoothstep(inner, inner + fArm.y, abs(o.x)) * smoothstep(fArm.z - .04, fArm.z + .04, o.y) * (1. - smoothstep(sh, sh + .07, o.y));
+  float inner = fArm.x + max(0., sh - o.y) * fArm.w, arm = smoothstep(inner, inner + fArm.y * mix(.45, 1., smoothstep(fArm.z, sh, o.y)), abs(o.x)) * smoothstep(fArm.z - .04, fArm.z + .04, o.y) * (1. - smoothstep(sh, sh + .07, o.y));
 #if RIG == 0
   float lr = smoothstep(-.025, .025, o.x) * 2. - 1., s = sin(ph) * lr, c = cos(ph) * lr;
   float up = smoothstep(hip - .04, sh, o.y), lift = fBoth > .5 ? abs(act) : max(0., act * side), elbow = mix(fArm.z, sh, fBoth > .5 ? .74 : .62);
@@ -500,12 +501,14 @@ function bindInput() {
     if (e.code === 'KeyP' || e.code === 'Escape') return setPaused(!game.paused);
     if (game.paused) return;
     input.keys.add(e.code);
+    if (cut.on && e.code === 'Enter') endCutscene();
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Space') dash();
     else if (e.code === 'KeyQ') gangsterEntry();
     else if (e.code === 'KeyB') { e.preventDefault(); openBuy(); }
     else if (e.code === 'KeyL') { if (input.locked) document.exitPointerLock(); else renderer.domElement.requestPointerLock(); }
     else if (e.code.startsWith('Digit')) choosePower(+e.code.slice(5) - 1);
   });
+  addEventListener('pointerdown', e => { if (cut.on && !game.paused && cut.t > 0.5 && !e.target.closest('button')) endCutscene(); });
   addEventListener('keyup', e => input.keys.delete(e.code));
   addEventListener('blur', () => { input.keys.clear(); if (game.state === 'play' && $('buy').hidden) setPaused(true); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && game.state === 'play' && $('buy').hidden) setPaused(true); });
@@ -583,7 +586,7 @@ function stopClip(name, fade = 0.5) {
 function updateClips() {
   if (!audio.ctx) return;
   const { entry, giant, santa } = audio.clips, live = game.state === 'play' && game.dying <= 0;
-  const want = { giant: live && chaos.on.giant, santa: live && wave.phase === 'fight' && (Boolean(wave.boss) || wave.queue.includes('santa')) };
+  const want = { giant: live && chaos.on.giant, santa: live && wave.phase === 'fight' && Boolean(wave.boss) };
   for (const name in want) { const clip = audio.clips[name]; if (!clip) continue; if (want[name] && !clip.source) playClip(name, true); else if (!want[name]) stopClip(name); }
   if (!live) stopClip('entry', 0.8);
   const t = audio.ctx.currentTime, fadeTo = (param, value) => param.setTargetAtTime(value, t, 0.09);
@@ -862,7 +865,7 @@ function bumpHero(dx, dz, force) {
   popup(hero.x, 4, hero.z, lost ? '-' + lost + ' coins' : 'OI!', '#ff8a8a', 24); shake(0.3); sfx('thud');
 }
 function dash() {
-  if (game.state !== 'play' || game.paused || hero.dashCd > 0 || hero.stun > 0) return;
+  if (game.state !== 'play' || game.paused || cut.on || hero.dashCd > 0 || hero.stun > 0) return;
   readMove();
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), still = !steer.x && !steer.y;
   hero.dashX = still ? hero.aimX : s * steer.y - c * steer.x; hero.dashZ = still ? hero.aimZ : c * steer.y + s * steer.x;
@@ -871,7 +874,7 @@ function dash() {
   burst(hero.x, 0.4, hero.z, 12, 0xffffff, 6, 0.28, 5); sfx('dash');
 }
 function gangsterEntry() {
-  if (game.state !== 'play' || game.paused || hero.ult < 100 || game.dying > 0) return;
+  if (game.state !== 'play' || game.paused || cut.on || hero.ult < 100 || game.dying > 0) return;
   hero.spin = 1; hero.safe = 2; hero.stun = 0; cam.kick = 1;
   slowmo(CONFIG.ULT.slowmo, CONFIG.ULT.slowTime); shake(0.9);
   if (audio.clips.entry) { playClip('entry', false); sfx('boom'); } else sfx('ult');
@@ -916,7 +919,13 @@ function startWave(n) {
     wave.queue.push(r < deer ? 'reindeer' : r < deer + snow ? 'snowman' : 'elf');
   }
   wave.gates = n === 1 ? [0.75, -0.75] : shuffle([...GATES]).slice(0, Math.min(4, 1 + Math.ceil(n / 2)));
-  if (boss) { wave.queue.splice(4, 0, 'santa'); announce('Uncanny Santa', 'He knows you were sleeping. He never sleeps.'); sfx(audio.clips.santa ? 'boom' : 'boss'); shake(0.6); }
+  if (boss) {
+    endChaos(); chaos.timer = Math.max(chaos.timer, 6);
+    const a = wave.gates[0], r = CONFIG.ARENA.spawnRadius;
+    wave.boss = spawnEnemy('santa', Math.sin(a) * r, Math.cos(a) * r);
+    if (!audio.clips.santa) sfx('boss');
+    if (CONFIG.BOSS_INTRO) startCutscene(wave.boss, a); else { announce('Uncanny Santa', 'He knows you were sleeping. He never sleeps.'); shake(0.6); }
+  }
   else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); }
 }
 const WAVE_LINES = ['They brought their own fingers', 'Everything must go. Especially them.', 'The slop is restocking', 'Hostile takeover in progress', 'Terms and conditions are attacking', 'Now with 20% more antlers'];
@@ -931,7 +940,6 @@ function updateWaves(dt) {
     const W = CONFIG.WAVES, type = wave.queue.shift(), all = chaos.on.allsides;
     const a = all ? rand(TAU) : pick(wave.gates) + rand(-0.16, 0.16), r = wave.n === 1 ? CONFIG.ARENA.firstSpawnRadius : CONFIG.ARENA.spawnRadius - (all ? 9 : 0);
     const e = spawnEnemy(type, Math.sin(a) * r, Math.cos(a) * r);
-    if (type === 'santa') wave.boss = e;
     if (all || wave.n === 1) burst(e.x, 0.5, e.z, 10, 0xffffff, 6, 0.3);
     wave.timer = Math.max(W.minInterval, W.interval - wave.n * W.intervalStep) * (all ? 0.6 : 1) * (wave.n === 1 && wave.queue.length > 9 ? 0.4 : 1);
   }
@@ -966,6 +974,69 @@ function choosePower(i) {
 function hireGuard() {
   const g = guards[mods.guards++];
   g.active = true; g.phase = mods.guards * TAU / 3; g.fire = 0.5; g.root.visible = true;
+}
+
+/* ---- Cutscene: Uncanny Santa makes an entrance ---- */
+const CUTS = { boots: 0, face: 1.7, slam: 3.2, hero: 5.2, end: 6.7 }; // start of each shot, in seconds
+const WALK_FROM = 43, WALK_TO = 35, LAND_AT = 29;
+const SHERU_LINES = ['How much for the beard?', 'Wrap him. I will take two.', 'Nice sack. Is it for sale?', 'Bhai does not do refunds.', 'Ho ho... how much?'];
+const cut = { on: false, t: 0, boss: null, angle: 0, landed: false, shot: '', dx: 0, dz: 0, roll: 0 };
+function startCutscene(boss, angle) {
+  Object.assign(cut, { on: true, t: 0, boss, angle, landed: false, shot: '' });
+  document.body.classList.add('cut'); $('bars').classList.add('on'); $('hurt').style.opacity = ui.hurt = 0; $('banner').classList.remove('slam');
+  // Sheru's close-up: look at him from Santa's side, unless that would put the camera inside the tree.
+  let dx = Math.sin(angle) * LAND_AT - hero.x, dz = Math.cos(angle) * LAND_AT - hero.z, l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+  if (Math.hypot(hero.x + dx * 4, hero.z + dz * 4) < 7) { l = Math.hypot(hero.x, hero.z) || 1; dx = hero.x / l; dz = hero.z / l; }
+  cut.dx = dx; cut.dz = dz; hero.vx = hero.vz = hero.y = 0;
+}
+function endCutscene() {
+  if (!cut.on) return;
+  cut.on = false; const e = cut.boss;
+  if (e.active) { e.x = Math.sin(cut.angle) * LAND_AT; e.z = Math.cos(cut.angle) * LAND_AT; e.y = e.vy = e.lunge = e.bow = e.lag = 0; e.timer = 2; }
+  document.body.classList.remove('cut'); $('bars').classList.remove('on'); $('bossCard').hidden = true; $('caption').textContent = '';
+  hero.yaw = Math.atan2(cut.dx, cut.dz); hero.safe = 1; clock.last = performance.now();
+}
+function updateCutscene(dt) {
+  const e = cut.boss, before = Math.floor(e.phase / Math.PI); cut.t += dt; game.time += dt;
+  const t = cut.t, shot = t < CUTS.face ? 'boots' : t < CUTS.slam ? 'face' : t < CUTS.hero ? 'slam' : 'hero';
+  if (t >= CUTS.end) { endCutscene(); return; }
+  if (shot !== cut.shot) {
+    cut.shot = shot;
+    if (shot === 'boots') $('caption').textContent = 'Meanwhile, past the food court...';
+    if (shot === 'face') { $('caption').textContent = 'He knows you were sleeping. He never sleeps.'; sfx('zap'); }
+    if (shot === 'slam') { $('caption').textContent = ''; sfx('dash'); }
+    if (shot === 'hero') { $('bossCard').hidden = true; $('caption').textContent = 'Sheru Bhai: "' + SHERU_LINES[(wave.n / CONFIG.WAVES.bossEvery - 1) % SHERU_LINES.length] + '"'; }
+  }
+  const walk = Math.min(1, t / CUTS.slam), jump = clamp((t - CUTS.slam - 0.15) / 0.6, 0, 1);
+  const r = WALK_FROM + (WALK_TO - WALK_FROM) * walk + (LAND_AT - WALK_TO) * jump;
+  e.x = Math.sin(cut.angle) * r; e.z = Math.cos(cut.angle) * r; e.yaw = cut.angle + Math.PI; e.y = Math.sin(jump * Math.PI) * 5;
+  e.run = damp(e.run, t < CUTS.slam ? 1 : 0, 10, dt); e.phase += dt * (t < CUTS.slam ? 5.2 : 1.5);
+  if (t < CUTS.slam && Math.floor(e.phase / Math.PI) !== before) { shake(0.42); sfx('thud'); burst(e.x, 0.2, e.z, 22, 0xffffff, 7, 0.16); }
+  e.bow = shot === 'face' ? 0.16 + Math.sin(t * 2) * 0.05 : shot === 'slam' && !cut.landed ? -0.25 : damp(e.bow, 0, 5, dt);
+  e.lunge = cut.landed ? Math.max(0, 1 - (t - CUTS.slam - 0.75) * 0.7) : jump;
+  if (jump >= 1 && !cut.landed) {
+    cut.landed = true; shake(1); sfx('boom'); $('bossCard').hidden = false;
+    ring(e.x, e.z, 17, 0xff3b4f, 0.9); ring(e.x, e.z, 11, 0xd42bd0, 0.65);
+    burst(e.x, 0.4, e.z, 60, 0xffffff, 16, 0.45); burst(e.x, 5, e.z, 26, 0xd42bd0, 12, 0.36); burst(e.x, 5, e.z, 26, 0x35e0ff, 12, 0.36);
+  }
+  // Sheru stands his ground, then flicks some cash at the camera.
+  const flick = shot === 'hero' ? Math.max(0, Math.sin((t - CUTS.hero - 0.5) * 4.2)) * (t < CUTS.hero + 1.25 ? 1 : 0) : 0;
+  hero.yaw = Math.atan2(cut.dx, cut.dz); heroRoot.position.set(hero.x, 0, hero.z); heroRoot.rotation.set(0, hero.yaw, 0); heroRoot.scale.setScalar(hero.scale);
+  heroPose.a.set(0, 0, flick, Math.sin(t * 2) * 0.012); heroPose.b.set(-flick * 0.3 + Math.sin(t * 1.3) * 0.08, 0, 1.3, 0);
+  if (flick > 0.5 && Math.random() < dt * 40) burst(hero.x + cut.dz * 1.1, 3, hero.z - cut.dx * 1.1, 1, 0x54d67a, 2.5, 0.13, 6);
+}
+function cutsceneCamera(rdt) {
+  const e = cut.boss, t = cut.t, inX = -Math.sin(cut.angle), inZ = -Math.cos(cut.angle), sideX = inZ, sideZ = -inX;
+  const set = (ahead, side, y, lookY, fov, roll) => { cam.pos.set(e.x + inX * ahead + sideX * side, y, e.z + inZ * ahead + sideZ * side); cam.look.set(e.x, lookY, e.z); view(fov, roll); };
+  const view = (fov, roll) => { camera.fov = camera.aspect < 1 ? Math.min(85, fov * 1.45) : fov; camera.updateProjectionMatrix(); cut.roll = roll; };
+  if (cut.shot === 'boots') { const k = t / CUTS.face; set(9 - k * 2.5, 2.6 - k * 0.6, 0.45 + k * 0.3, 1.1 + k * k * 2.6, 46, -0.05); }
+  else if (cut.shot === 'face') { const k = (t - CUTS.face) / (CUTS.slam - CUTS.face); set(7.4 - k * 2.6, 2.4 - k * 3.2, 4.6 + k * 0.5, 5.4, 44 - k * 8, 0.1 - k * 0.16); }
+  else if (cut.shot === 'slam') { const k = (t - CUTS.slam) / (CUTS.hero - CUTS.slam), x = Math.sin(cut.angle) * LAND_AT, z = Math.cos(cut.angle) * LAND_AT; cam.pos.set(x + inX * (13 + k * 2) + sideX * (3 - k * 2), 1.3, z + inZ * (13 + k * 2) + sideZ * (3 - k * 2)); cam.look.set(x, 4.6 + e.y * 0.35, z); view(52, 0); }
+  else { const k = (t - CUTS.hero) / (CUTS.end - CUTS.hero), d = (4.4 - k * 0.9) * hero.scale, h = hero.scale; cam.pos.set(hero.x + cut.dx * d - cut.dz * 0.9, 1.9 * h, hero.z + cut.dz * d + cut.dx * 0.9); cam.look.set(hero.x, 2.25 * h, hero.z); view(44, 0.04); }
+  game.trauma = Math.max(0, game.trauma - rdt * 1.9);
+  const k = game.trauma * game.trauma * 0.55, w = game.real * 38;
+  camera.position.set(cam.pos.x + Math.sin(w) * k, Math.max(0.3, cam.pos.y + Math.sin(w * 1.31 + 2) * k), cam.pos.z + Math.sin(w * 0.87 + 4) * k);
+  camera.lookAt(cam.look); camera.rotateZ(cut.roll);
 }
 
 /* ============================================================ CHAOS */
@@ -1056,7 +1127,7 @@ const weapon = { item: null, left: 0, cd: 0 };
 let buyTicket = 0;
 const orderCost = () => CONFIG.BUY.cost + stats.orders.length * CONFIG.BUY.costStep;
 function openBuy() {
-  if (game.state !== 'play' || game.paused || game.dying > 0) return;
+  if (game.state !== 'play' || game.paused || cut.on || game.dying > 0) return;
   game.paused = true; holdAudio(true); input.keys.clear();
   if (input.locked) document.exitPointerLock();
   const poor = game.coins < orderCost();
@@ -1363,6 +1434,7 @@ function updateCamera(rdt) {
     camera.position.set(Math.sin(a) * 7 + (wide ? 0.6 : 0), 1.5, -10 - Math.cos(a) * (wide ? 6.6 : 8.5)); camera.lookAt(wide ? 1.9 : 0, wide ? 3.1 : 1.4, -10);
     cam.pos.copy(camera.position); cam.look.set(1.9, 2.2, -10); return;
   }
+  if (cut.on) { cutsceneCamera(rdt); return; }
   cam.kick = damp(cam.kick, 0, game.slow > 0 ? 1.2 : 4, rdt); cam.dist = damp(cam.dist, chaos.on.giant ? 1.45 : 1, 4, rdt);
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), dist = C.distance * cam.dist * (1 - cam.kick * 0.32), h = C.height * cam.dist * (1 - cam.kick * 0.42);
   _v.set(hero.x - s * dist, h, hero.z - c * dist); cam.pos.lerp(_v, 1 - Math.exp(-11 * rdt));
@@ -1378,6 +1450,8 @@ const mood = { dark: 0, disco: 0, surge: 0, slip: 0 };
 function updateMood(rdt) {
   const on = chaos.on, live = game.state === 'play';
   for (const [k, v] of [['dark', on.blackout], ['disco', on.disco], ['surge', on.surge], ['slip', on.slippery]]) mood[k] = damp(mood[k], live && v ? 1 : 0, 5, rdt);
+  if (cut.on) { mood.dark = cut.shot === 'hero' ? 0.4 : 0.8; mood.surge = cut.shot === 'hero' ? 0.2 : 0.9; }
+  const star = cut.on && cut.shot !== 'hero' ? cut.boss : hero; // who gets the spotlight
   const d = 1 - mood.dark * 0.93, t = game.real;
   scene.background.copy(SKY.night).lerp(SKY.surge, mood.surge * (0.6 + Math.sin(t * 8) * 0.3)).lerp(SKY.dark, mood.dark);
   if (mood.disco > 0.02) scene.background.lerp(_c.setHSL(t * 0.35 % 1, 0.8, 0.22), mood.disco);
@@ -1386,7 +1460,7 @@ function updateMood(rdt) {
   hemi.color.set(0xa9c4ff); sun.color.set(0xffd9a0);
   if (mood.disco > 0.02) { hemi.color.lerp(_c.setHSL(t * 0.6 % 1, 1, 0.6), mood.disco); sun.color.lerp(_c.setHSL((t * 0.6 + 0.4) % 1, 1, 0.6), mood.disco); }
   if (mood.surge > 0.02) sun.color.lerp(_c.set(0xff5a4a), mood.surge * 0.7);
-  spot.intensity = mood.dark * 75; spot.position.set(hero.x, 19, hero.z - 1); spot.target.position.set(hero.x, 0, hero.z); spot.angle = 0.52;
+  spot.intensity = mood.dark * 75; spot.position.set(star.x * (cut.on ? 0.8 : 1), 19, star.z * (cut.on ? 0.8 : 1) - 1); spot.target.position.set(star.x, 0, star.z); spot.angle = 0.52;
   groundMaterial.color.setRGB(0.5 - mood.slip * 0.25, 0.54 - mood.slip * 0.08, 0.68); groundMaterial.roughness = 0.9 - mood.slip * 0.78;
   windowMaterial.color.setScalar((0.85 + Math.sin(t * 1.7) * 0.12) * (1 - mood.dark * 0.85));
   const fast = chaos.active.length ? 9 : 2.6;
@@ -1395,7 +1469,7 @@ function updateMood(rdt) {
   snowMaterial.uniforms.t.value = t * (on.gravity ? 0.25 : 1); snowMaterial.uniforms.center.value.set(cam.look.x, 0, cam.look.z);
   // Fade the tree when it stands between the camera and the hero.
   const dx = hero.x - camera.position.x, dz = hero.z - camera.position.z, l2 = dx * dx + dz * dz || 1, u = clamp(-(camera.position.x * dx + camera.position.z * dz) / l2, 0, 1);
-  const blocked = live && u > 0 && u < 0.97 && Math.hypot(camera.position.x + dx * u, camera.position.z + dz * u) < CONFIG.ARENA.treeRadius;
+  const blocked = live && !cut.on && u > 0 && u < 0.97 && Math.hypot(camera.position.x + dx * u, camera.position.z + dz * u) < CONFIG.ARENA.treeRadius;
   tree.opacity = damp(tree.opacity, blocked ? 0.28 : 1, 9, rdt);
   for (const m of treeMaterials) m.opacity = tree.opacity;
   ornamentMesh.material.transparent = tree.opacity < 0.98; ornamentMesh.material.opacity = Math.max(0.45, tree.opacity);
@@ -1474,7 +1548,7 @@ function updateHud(rdt) {
 }
 function drawOverlay(rdt) {
   const g = ctx2d, W = ui.w, H = ui.h; g.clearRect(0, 0, W, H);
-  if (game.state !== 'play') return;
+  if (game.state !== 'play' || cut.on) return;
   g.textAlign = 'center'; g.lineJoin = 'round'; g.strokeStyle = '#140f2e'; g.lineWidth = 5;
   for (const p of popups) {
     if (p.life <= 0) continue; p.life -= rdt; p.y += rdt * 2.4;
@@ -1512,6 +1586,7 @@ function gameOver() {
 }
 function startGame() {
   initAudio(); for (const name in audio.clips) stopClip(name, 0.1);
+  endCutscene();
   Object.assign(game, { state: 'play', paused: false, time: 0, slow: 0, hitstop: 0, trauma: 0, score: 0, coins: CONFIG.BUY.startCoins, dying: 0 });
   Object.assign(hero, { x: 0, y: 0, z: -11, vx: 0, vy: 0, vz: 0, yaw: Math.PI, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, stun: 0, safe: 0, spin: 0, ult: CONFIG.ULT.startCharge });
   Object.assign(tree, { hp: CONFIG.TREE.hp, maxHp: CONFIG.TREE.hp, shake: 0, sqz: 0 });
@@ -1547,7 +1622,8 @@ function frame(now) {
   requestAnimationFrame(frame);
   const ms = now - clock.last, rdt = clamp(ms / 1000, 0, 0.05); clock.last = now;
   adaptQuality(ms); game.real += rdt;
-  if (game.state === 'play' && !game.paused) {
+  if (cut.on && !game.paused) { updateCutscene(rdt); updateEffects(rdt); }
+  else if (game.state === 'play' && !game.paused) {
     let dt = rdt;
     if (game.hitstop > 0) { game.hitstop -= rdt; dt *= 0.06; } else if (game.slow > 0) { game.slow -= rdt; dt *= game.slowScale; }
     updateGame(dt); updateEffects(dt);
@@ -1555,7 +1631,7 @@ function frame(now) {
   }
   if (!game.paused) { updateCamera(rdt); updateMood(rdt); updateClips(); updateMusic(); }
   drawEntities();
-  if (game.state === 'play') updateHud(game.paused ? 0 : rdt);
+  if (game.state === 'play' && !cut.on) updateHud(game.paused ? 0 : rdt);
   drawOverlay(game.paused ? 0 : rdt);
   renderer.render(scene, camera);
 }
