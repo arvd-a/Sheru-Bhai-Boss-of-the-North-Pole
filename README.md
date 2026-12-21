@@ -43,11 +43,13 @@ On touch screens, use the left stick to move and the Dash, Entry and Buy buttons
 | Six-fingered elf | Fast and weak, comes in crowds |
 | Melting snowman | Slow and tough, leaves slippery puddles |
 | Spaghetti reindeer | Stops, shakes, then charges in a wobbly line |
-| Uncanny Santa | Boss on every 5th wave, with his own cutscene. Throws glitchy gifts that explode |
+| Naqli Bhai | Boss on waves 3, 8, 13 and so on. A counterfeit Sheru in a black suit: he throws fake cash, dashes at you and copies your Gangster Entry |
+| Uncanny Santa | Boss on every 5th wave. Throws glitchy gifts that explode |
 
 ### Tips
 
 - Shoot Santa's gifts before they go off. The blast then hurts his side instead of your tree.
+- When Naqli Bhai rises up inside a red ring, get out of the circle. Dash through his fake notes to shred them before they reach the tree.
 - Go for reindeer while they shake. That is your warning before the charge.
 - Every ornament helps: they raise the tree's HP and your throw speed, up to 150 ornaments.
 - Use the radar in the corner to spot enemies attacking the far side of the tree.
@@ -85,7 +87,7 @@ index.html       page, styles and menus
 main.js          the whole game; all settings are in CONFIG at the top
 worker.js        Cloudflare Worker proxy for AI Buy Orders
 wrangler.toml    worker settings and rate limit
-models/          the six 3D characters (.glb)
+models/          the six 3D models (.glb); Naqli Bhai reuses Sheru's
 sounds/          song clips for the big moments (.mp3)
 docs/            README images
 ```
@@ -103,7 +105,8 @@ Useful settings in `CONFIG`:
 | `WAVES.hpCompound` | How hard late waves get |
 | `GUN.interval` | Throw speed |
 | `CHAOS.stackChance` | How often Chaos Mode happens |
-| `BOSS_INTRO` | Set to `false` to turn off the boss cutscene |
+| `BOSS_INTRO` | Set to `false` to turn off the boss cutscenes |
+| `WAVES.naqliOn` | When Naqli Bhai appears; -1 removes him |
 | `CLIPS` | Song files and their volumes |
 | `FLEX` | How bendy the characters are: 0 is stiff, 1.4 is rubbery |
 
@@ -111,6 +114,6 @@ Useful settings in `CONFIG`:
 
 - The models have no skeletons. A vertex shader bends them around joint positions set in `CONFIG.MODELS`, which gives walking, throwing and wobbling at little cost.
 - Enemies, projectiles, coins and particles are pooled and instanced, so large crowds need few draw calls.
-- The jingle and sound effects are generated with WebAudio. Three song clips in `sounds/` play for Gangster Entry, giant mode and Uncanny Santa.
+- The jingle and sound effects are generated with WebAudio. Four song clips in `sounds/` play for Gangster Entry, giant mode, Naqli Bhai and Uncanny Santa.
 
 Built with [Three.js](https://threejs.org) and [Claude Code](https://claude.com/claude-code).

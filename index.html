@@ -85,6 +85,8 @@ kbd { display: inline-block; min-width: 1.9em; padding: .05em .45em; text-align:
 #bossCard { position: absolute; left: 0; right: 0; bottom: 15%; text-align: center; animation: slam 2s both; }
 #bossCard b { display: block; font: clamp(40px, 9.5vw, 138px)/.9 var(--sign); color: #fff; text-shadow: -5px 0 0 #ff2a4f, 5px 0 0 #35e0ff, 0 10px 0 #000; animation: glitch .9s steps(1) infinite; }
 #bossCard span { display: inline-block; margin-top: 14px; padding: 3px 18px; background: var(--red); font-size: clamp(16px, 2vw, 26px); font-weight: 800; }
+#bossCard.naqli b { color: #14090d; -webkit-text-stroke: 3px var(--gold); paint-order: stroke fill; text-shadow: 0 0 34px #ff2438, 0 10px 0 #5e0a16; animation: none; }
+#bossCard.naqli span { background: #14090d; color: var(--gold); border: 2px solid var(--gold); }
 @keyframes glitch { 0%, 100% { transform: none; } 12% { transform: translate(-9px, 3px) skewX(-8deg); text-shadow: -14px 0 0 #ff2a4f, 12px 0 0 #35e0ff, 0 10px 0 #000; }
   18% { transform: none; } 55% { transform: translate(7px, -2px) skewX(5deg); text-shadow: 10px 0 0 #ff2a4f, -13px 0 0 #35e0ff, 0 10px 0 #000; } 61% { transform: none; } }
 
@@ -169,7 +171,7 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   <div id="center">
     <div id="wave"></div>
     <div id="chaosTag" hidden><span></span><i></i></div>
-    <div id="bossBox" hidden><b>Uncanny Santa</b><div class="bar"><i></i></div></div>
+    <div id="bossBox" hidden><b id="bossName"></b><div class="bar"><i></i></div></div>
   </div>
   <div id="money">
     <div class="num" id="score">0</div>
@@ -187,7 +189,7 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
 
 <div id="cutUi">
   <div id="skip"><kbd>Enter</kbd> or click to skip</div>
-  <div id="bossCard" hidden><b>Uncanny Santa</b><span>He sees you when you're shopping</span></div>
+  <div id="bossCard" hidden><b></b><span></span></div>
   <div id="caption"></div>
 </div>
 
