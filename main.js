@@ -39,6 +39,10 @@ const CONFIG = {
     enrageAt: 0.45, chaos: ['gravity', 'blackout', 'surge', 'slippery'],
     dmgGrowth: 0.08, hpGrowth: 0.1,                 // boss growth per wave after wave 3, on top of the normal wave scaling
   },
+  TOUCH: {                    // phones and tablets only; 1 = same as desktop
+    enemyHp: 0.8, bossHp: 0.72, treeDamage: 0.7, heroDamage: 0.65, enemySpeed: 0.88, bossPace: 0.82,
+    dashCooldown: 0.75, magnet: 1.7,
+  },
   MAX_ENEMIES: 60,
   // Santa comes on waves 5, 10, 15. Naqli Bhai comes naqliOn waves into each set of five: 3, 8, 13. Set naqliOn to -1 to fire him.
   WAVES: { base: 9, perWave: 5, max: 100, interval: 0.95, intervalStep: 0.07, minInterval: 0.2, hpGrowth: 0.13, hpCompound: 1.06, dmgGrowth: 0.06, speedGrowth: 0.025, bossEvery: 5, naqliOn: 3, shopTime: 10 },
@@ -504,6 +508,7 @@ function buildEnvironment() {
 
 /* ============================================================ INPUT */
 const input = { keys: new Set(), mx: 0, my: -0.1, hover: false, lastMouse: -99, locked: false, touch: false, sx: 0, sy: 0 };
+const ease = key => input.touch ? CONFIG.TOUCH[key] : 1; // touch-only difficulty
 const isTouch = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0;
 const steer = { x: 0, y: 0 };
 function readMove() {
@@ -550,15 +555,19 @@ function bindInput() {
   addEventListener('resize', resize);
   if (isTouch) {
     input.touch = true; document.body.classList.add('touch');
-    const stick = $('stick'), nub = $('nub');
+    // The stick appears wherever the left thumb lands and follows it, so there is nothing to look for.
+    const area = $('stickArea'), stick = $('stick'), nub = $('nub'), R = 58; let cx = 0, cy = 0;
     const move = e => {
-      const r = stick.getBoundingClientRect(); let x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1;
-      const l = Math.max(1, Math.hypot(x, y)); x /= l; y /= l; input.sx = x; input.sy = -y; nub.style.transform = `translate(${x * 38}px, ${y * 38}px)`;
+      let x = e.clientX - cx, y = e.clientY - cy; const l = Math.hypot(x, y);
+      if (l > R) { cx += x * (1 - R / l); cy += y * (1 - R / l); x *= R / l; y *= R / l; }
+      const push = Math.hypot(x, y) / R, k = push < 0.12 ? 0 : Math.min(1, push * 1.5) / push / R; // full speed at two thirds
+      input.sx = x * k; input.sy = -y * k; stick.style.left = cx - 65 + 'px'; stick.style.top = cy - 65 + 'px'; nub.style.transform = `translate(${x * 0.7}px, ${y * 0.7}px)`;
     };
-    const end = () => { input.sx = input.sy = 0; nub.style.transform = ''; };
-    stick.addEventListener('pointerdown', e => { stick.setPointerCapture(e.pointerId); move(e); });
-    stick.addEventListener('pointermove', e => { if (stick.hasPointerCapture(e.pointerId)) move(e); });
-    stick.addEventListener('pointerup', end); stick.addEventListener('pointercancel', end);
+    const end = () => { input.sx = input.sy = 0; nub.style.transform = ''; stick.removeAttribute('style'); };
+    area.addEventListener('pointerdown', e => { area.setPointerCapture(e.pointerId); cx = e.clientX; cy = e.clientY; stick.style.bottom = 'auto'; move(e); });
+    area.addEventListener('pointermove', e => { if (area.hasPointerCapture(e.pointerId)) move(e); });
+    area.addEventListener('pointerup', end); area.addEventListener('pointercancel', end);
+    $('tPause').onclick = () => setPaused(true); $('skip').textContent = 'Tap to skip';
     $('tDash').addEventListener('pointerdown', dash); $('tUlt').addEventListener('pointerdown', gangsterEntry); $('tBuy').onclick = openBuy;
   }
 }
@@ -798,7 +807,7 @@ function spawnEnemy(type, x, z) {
   if (!e) return null;
   const def = CONFIG.ENEMIES[type], W = CONFIG.WAVES, growth = (1 + (wave.n - 1) * W.hpGrowth) * Math.pow(W.hpCompound, wave.n - 1);
   e.active = true; e.type = type; e.def = def; e.uid = nextUid++; e.x = x; e.z = z; e.y = 0; e.vx = e.vy = e.vz = e.kx = e.kz = 0;
-  e.hp = e.maxHp = def.hp * (type === 'gift' ? 1 : growth) * (def.boss ? 1 + Math.max(0, wave.n - 3) * CONFIG.DUEL.hpGrowth : 1); e.phase = rand(TAU); e.flash = e.freeze = e.lunge = 0; e.attack = rand(0.2, 0.6);
+  e.hp = e.maxHp = def.hp * (type === 'gift' ? 1 : growth) * (def.boss ? 1 + Math.max(0, wave.n - 3) * CONFIG.DUEL.hpGrowth : 1) * ease(def.boss ? 'bossHp' : 'enemyHp'); e.phase = rand(TAU); e.flash = e.freeze = e.lunge = 0; e.attack = rand(0.2, 0.6);
   e.state = 0; e.combo = e.stage = 0; e.again = false; e.hand = 1; if (def.boss) e.dx = e.dz = 0; e.timer = def.boss ? 2.5 : type === 'gift' ? def.fuse : rand(0.4, 1.4); e.size = type === 'elf' ? rand(0.88, 1.15) : 1; e.stomped = 0;
   e.run = e.lag = e.lagV = e.bow = e.bowV = 0; e.yaw = Math.atan2(-x, -z); aliveCount++;
   return e;
@@ -884,7 +893,7 @@ function addPuddle(x, z, r) { const p = puddles[puddleAt = (puddleAt + 1) % pudd
 /* ---- Tree and hero ---- */
 function hurtTree(base, source) {
   if (game.state !== 'play' || game.dying > 0) return;
-  const dmg = Math.round(base * (1 + (wave.n - 1) * CONFIG.WAVES.dmgGrowth));
+  const dmg = Math.max(1, Math.round(base * (1 + (wave.n - 1) * CONFIG.WAVES.dmgGrowth) * ease('treeDamage')));
   tree.hp -= dmg; tree.shake = Math.min(1, tree.shake + 0.35); tree.sqz = 1;
   for (const id of chaos.active.length ? chaos.active : ['none']) stats.hurt[id] = (stats.hurt[id] || 0) + dmg;
   popup(0, 6, 0, '-' + Math.round(dmg), '#ff5a6a', source === 'elf' ? 22 : 34);
@@ -901,7 +910,7 @@ function bumpHero(dx, dz, force) {
 // Only boss attacks take health, and only during a duel. A dash or a fresh hit makes him untouchable for a moment.
 function hurtHero(base, dx, dz, force, grace = 0.85) {
   if (!wave.duel || hero.safe > 0 || hero.dash > 0 || game.dying > 0) return false;
-  const dmg = Math.round(base * (1 + Math.max(0, wave.n - 3) * CONFIG.DUEL.dmgGrowth));
+  const dmg = Math.round(base * (1 + Math.max(0, wave.n - 3) * CONFIG.DUEL.dmgGrowth) * ease('heroDamage'));
   hero.hp -= dmg; hero.vx = dx * force; hero.vz = dz * force; hero.stun = force > 12 ? 0.24 : 0.1; hero.safe = grace; hero.punch = 1; if (force > 12) hero.vy = 5;
   popup(hero.x, 4.2, hero.z, '-' + dmg, '#ff5a6a', 36); burst(hero.x, 2, hero.z, 12, 0xff3b4f, 8, 0.24); ui.hurt = Math.min(0.85, ui.hurt + 0.4); shake(0.45); hitstop(0.05); sfx('thud');
   if (hero.hp <= 0) {
@@ -915,9 +924,10 @@ function dash() {
   if (game.state !== 'play' || game.paused || cut.on || hero.dashCd > 0 || hero.stun > 0) return;
   readMove();
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), still = !steer.x && !steer.y;
-  hero.dashX = still ? hero.aimX : s * steer.y - c * steer.x; hero.dashZ = still ? hero.aimZ : c * steer.y + s * steer.x;
+  const flee = input.touch ? -1 : 1; // no direction held: touch players dash away from danger
+  hero.dashX = still ? hero.aimX * flee : s * steer.y - c * steer.x; hero.dashZ = still ? hero.aimZ * flee : c * steer.y + s * steer.x;
   const l = Math.hypot(hero.dashX, hero.dashZ) || 1; hero.dashX /= l; hero.dashZ /= l;
-  hero.dash = CONFIG.HERO.dashTime; hero.dashCd = CONFIG.HERO.dashCooldown; cam.kick = Math.max(cam.kick, 0.25);
+  hero.dash = CONFIG.HERO.dashTime; hero.dashCd = CONFIG.HERO.dashCooldown * ease('dashCooldown'); cam.kick = Math.max(cam.kick, 0.25);
   burst(hero.x, 0.4, hero.z, 12, 0xffffff, 6, 0.28, 5); sfx('dash');
 }
 function gangsterEntry() {
@@ -948,8 +958,9 @@ function aimTarget() {
   for (const e of enemies) {
     if (!e.active) continue;
     const dx = e.x - hero.x, dz = e.z - hero.z, d = Math.hypot(dx, dz), dot = (dx * hero.aimX + dz * hero.aimZ) / (d || 1);
-    if (d > range || (dot < cone && d > CONFIG.GUN.closeRange)) continue;
-    const score = d * (1.6 - dot * 0.6); if (score < bestScore) { bestScore = score; best = e; }
+    if (d > range || (!input.touch && dot < cone && d > CONFIG.GUN.closeRange)) continue;
+    // Thumbs only steer: on touch Sheru picks the target himself, favouring whoever is close to him or to the tree.
+    const score = input.touch ? d + Math.min(d, Math.hypot(e.x, e.z)) * 0.6 : d * (1.6 - dot * 0.6); if (score < bestScore) { bestScore = score; best = e; }
   }
   return best;
 }
@@ -969,6 +980,7 @@ function startWave(n) {
   if (boss) {
     endChaos(); chaos.timer = Math.max(chaos.timer, 6);
     const a = wave.gates[0], r = CONFIG.ARENA.spawnRadius;
+    for (const e of enemies) if (e.active) { e.active = false; aliveCount--; burst(e.x, 1, e.z, 10, 0xffffff, 6, 0.26); } // a duel means a duel
     wave.boss = spawnEnemy(boss, Math.sin(a) * r, Math.cos(a) * r);
     if (!audio.clips[boss]) sfx('boss');
     stopClip('entry', 0.3); // his music, his moment
@@ -1341,8 +1353,10 @@ const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), aimPlane = new THR
 function updateHero(dt) {
   const H = CONFIG.HERO, A = CONFIG.ARENA; readMove();
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), idleMouse = input.touch || game.time - input.lastMouse > 4;
-  // Aim: mouse-look uses the camera direction, the free cursor uses the point under it, touch or keyboard-only uses the move direction.
-  if (input.locked || !input.hover || idleMouse) {
+  // Aim: mouse-look uses the camera direction, the free cursor uses the point under it, keyboard-only uses the move direction, and touch aims by itself.
+  const auto = input.touch ? aimTarget() : null;
+  if (auto) { hero.aimX = auto.x - hero.x; hero.aimZ = auto.z - hero.z; }
+  else if (input.locked || !input.hover || idleMouse) {
     if (!input.locked && (steer.x || steer.y)) { hero.aimX = s * steer.y - c * steer.x; hero.aimZ = c * steer.y + s * steer.x; } else { hero.aimX = s; hero.aimZ = c; }
   } else {
     ray.setFromCamera(ndc.set(input.mx, input.my), camera);
@@ -1408,7 +1422,7 @@ function updateHero(dt) {
 
 // Both bosses hunt Sheru and ignore the tree. They set e.dx / e.dz as the velocity they want.
 function steerBoss(e, dt, rush) {
-  const d = e.def, hx = hero.x - e.x, hz = hero.z - e.z, hd = Math.hypot(hx, hz) || 1, ux = hx / hd, uz = hz / hd, angry = e.hp < e.maxHp * CONFIG.DUEL.enrageAt, hurry = angry ? 1.3 : 1;
+  const d = e.def, hx = hero.x - e.x, hz = hero.z - e.z, hd = Math.hypot(hx, hz) || 1, ux = hx / hd, uz = hz / hd, angry = e.hp < e.maxHp * CONFIG.DUEL.enrageAt, hurry = (angry ? 1.3 : 1) * ease('bossPace');
   const face = k => { e.yaw += angleDelta(e.yaw, Math.atan2(hx, hz)) * Math.min(1, dt * k); };
   // Walk round the trunk instead of into it.
   const steer = (x, z, speed) => { const r = Math.hypot(e.x, e.z) || 1, near = clamp(1 - (r - CONFIG.ARENA.treeRadius - d.radius) / 3, 0, 1), into = -(x * e.x + z * e.z) / r, turn = e.x * uz - e.z * ux > 0 ? 1 : -1; if (near > 0 && into > 0) { x += e.z / r * turn * near * 1.6 * -1; z += -e.x / r * turn * near * 1.6 * -1; const l = Math.hypot(x, z) || 1; x /= l; z /= l; } e.dx = x * speed; e.dz = z * speed; };
@@ -1457,7 +1471,7 @@ function updateZones(dt) {
   }
 }
 function updateEnemies(dt) {
-  const A = CONFIG.ARENA, beat = Math.max(0, Math.sin(game.time * 9)), rush = (chaos.on.surge ? 1.35 : 1) * Math.min(1.6, 1 + (wave.n - 1) * CONFIG.WAVES.speedGrowth);
+  const A = CONFIG.ARENA, beat = Math.max(0, Math.sin(game.time * 9)), rush = (chaos.on.surge ? 1.35 : 1) * Math.min(1.6, 1 + (wave.n - 1) * CONFIG.WAVES.speedGrowth) * ease('enemySpeed');
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
     if (!e.active) continue;
@@ -1570,7 +1584,7 @@ function updateShots(dt) {
   }
 }
 function updatePickups(dt) {
-  const reach = CONFIG.COINS.magnet * mods.magnet * hero.scale;
+  const reach = CONFIG.COINS.magnet * mods.magnet * hero.scale * ease('magnet');
   for (const c of coins) {
     if (c.life <= 0) continue;
     c.life -= dt; const dx = hero.x - c.x, dz = hero.z - c.z, d = Math.hypot(dx, dz) || 0.01;
@@ -1614,14 +1628,14 @@ function updateCamera(rdt) {
   }
   if (cut.on) { cutsceneCamera(rdt); return; }
   cam.kick = damp(cam.kick, 0, game.slow > 0 ? 1.2 : 4, rdt); cam.dist = damp(cam.dist, chaos.on.giant ? 1.45 : wave.duel ? 1.18 : 1, 4, rdt);
-  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), dist = C.distance * cam.dist * (1 - cam.kick * 0.32), h = C.height * cam.dist * (1 - cam.kick * 0.42);
+  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), tall = clamp((1.25 - camera.aspect) / 0.75, 0, 1), dist = C.distance * (1 + tall * 0.42) * cam.dist * (1 - cam.kick * 0.32), h = C.height * (1 + tall * 0.42) * cam.dist * (1 - cam.kick * 0.42);
   _v.set(hero.x - s * dist, h, hero.z - c * dist); cam.pos.lerp(_v, 1 - Math.exp(-11 * rdt));
   _v.set(hero.x + s * C.lookAhead, 1.6 * hero.scale, hero.z + c * C.lookAhead); cam.look.lerp(_v, 1 - Math.exp(-14 * rdt));
   game.trauma = Math.max(0, game.trauma - rdt * 1.7);
   const k = game.trauma * game.trauma * 0.9, t = game.real * 38;
   camera.position.set(cam.pos.x + Math.sin(t) * k, cam.pos.y + Math.sin(t * 1.31 + 2) * k, cam.pos.z + Math.sin(t * 0.87 + 4) * k);
   camera.lookAt(cam.look); camera.rotateZ(Math.sin(t * 0.7) * k * 0.05);
-  const fov = C.fov + cam.kick * 16 + Math.min(1, Math.hypot(hero.vx, hero.vz) / 30) * 5;
+  const fov = C.fov + tall * 15 + cam.kick * 16 + Math.min(1, Math.hypot(hero.vx, hero.vz) / 30) * 5;
   if (Math.abs(fov - camera.fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
 }
 const mood = { dark: 0, disco: 0, surge: 0, slip: 0 };
@@ -1726,7 +1740,11 @@ function updateHud(rdt) {
   if (chaos.active.length) { const label = chaos.active.map(id => CHAOS_EVENTS[id].name).join(' + '); if (ui.cache.get('chaos') !== label) { ui.cache.set('chaos', label); $('chaosTag').children[0].textContent = label; } setFill(fills.chaos, chaos.left / CONFIG.CHAOS.duration); }
   $('bossBox').hidden = !wave.boss?.active; if (wave.boss?.active) setText('bossName', BOSS_CARDS[wave.boss.type].name); if (wave.boss?.active) setFill(fills.boss, wave.boss.hp / wave.boss.maxHp);
   if (wave.phase === 'shop') { const h = $('shop').children[0], t = wave.chosen ? 'Nice purchase' : `Pick one: ${Math.ceil(wave.shop)}`; if (h.textContent !== t) h.textContent = t; }
-  setFill(fills.dash, 1 - hero.dashCd / CONFIG.HERO.dashCooldown); setFill(fills.ult, hero.ult / 100); $('ultSlot').classList.toggle('ready', hero.ult >= 100); setText('ultText', hero.ult >= 100 ? 'Ready. Make an entrance' : `Charging ${Math.floor(hero.ult)}%`);
+  setFill(fills.dash, 1 - hero.dashCd / (CONFIG.HERO.dashCooldown * ease('dashCooldown'))); setFill(fills.ult, hero.ult / 100); $('ultSlot').classList.toggle('ready', hero.ult >= 100); setText('ultText', hero.ult >= 100 ? 'Ready. Make an entrance' : `Charging ${Math.floor(hero.ult)}%`);
+  if (input.touch) {
+    $('tDash').classList.toggle('wait', hero.dashCd > 0); $('tUlt').classList.toggle('ready', hero.ult >= 100); $('tUlt').style.setProperty('--fill', Math.floor(hero.ult) + '%');
+    $('tBuy').classList.toggle('ready', !weapon.item && game.coins >= orderCost()); $('buySlot').classList.toggle('armed', Boolean(weapon.item));
+  }
   const w = weapon.item; $('buySlot').classList.toggle('ready', !w && game.coins >= orderCost());
   setText('buyName', w ? w.emoji + ' ' + w.label : 'Buy Order'); setText('buyInfo', w ? `${w.behavior.replace('_', ' ')}, ${w.damage} dmg, ${w === weapon.duel ? 'boss fight' : Math.ceil(weapon.left) + 's'}` : game.coins >= orderCost() ? 'Type a weapon' : `Needs ${orderCost()} coins`); setFill(fills.buy, w === weapon.duel && w ? 1 : w ? weapon.left / CONFIG.BUY.duration : game.coins / orderCost());
 }
@@ -1741,7 +1759,7 @@ function drawOverlay(rdt) {
     const x = (_v.x + 1) / 2 * W, y = (1 - _v.y) / 2 * H; g.strokeText(p.text, x, y); g.fillText(p.text, x, y);
   }
   // Radar: up is always where the camera looks.
-  const R = input.touch ? 36 : Math.min(62, W * 0.09), cx = input.touch ? R + 18 : W - R - 20, cy = input.touch ? 98 + R : H - R - 20, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), k = R / 38;
+  const R = input.touch ? 36 : Math.min(62, W * 0.09), cx = input.touch ? R + 18 : W - R - 20, cy = input.touch ? (W < H ? 138 : 98) + R : H - R - 20, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), k = R / 38;
   g.globalAlpha = 0.72; g.fillStyle = '#140f2e'; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill(); g.globalAlpha = 1; g.lineWidth = 2; g.strokeStyle = '#fff8ec'; g.stroke();
   const dot = (x, z, r, color) => { const dx = -c * x + s * z, dy = s * x + c * z; g.fillStyle = color; g.beginPath(); g.arc(cx + clamp(dx * k, -R + 3, R - 3), cy - clamp(dy * k, -R + 3, R - 3), r, 0, TAU); g.fill(); };
   dot(0, 0, 6, tree.shake > 0.1 ? '#fff' : '#54d67a');

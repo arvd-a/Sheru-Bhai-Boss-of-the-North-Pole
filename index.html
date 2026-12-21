@@ -138,11 +138,17 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
 
 /* ---------- Touch ---------- */
 #touch { position: fixed; inset: 0; pointer-events: none; }
-#stick { position: absolute; left: 24px; bottom: 28px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,248,236,.14); border: 3px solid rgba(255,248,236,.4); pointer-events: auto; }
+#stick { position: absolute; left: 24px; bottom: 28px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,248,236,.14); border: 3px solid rgba(255,248,236,.4); }
+#stickArea { position: absolute; left: 0; bottom: 0; width: 50%; height: 62%; pointer-events: auto; }
 #nub { position: absolute; left: 35px; top: 35px; width: 54px; height: 54px; border-radius: 50%; background: var(--gold); }
-#touch button { position: absolute; width: 78px; height: 78px; border-radius: 50%; background: var(--panel); border: 3px solid var(--gold); font-weight: 800; pointer-events: auto; }
-#tDash { right: 24px; bottom: 34px; } #tUlt { right: 112px; bottom: 34px; } #tBuy { right: 24px; bottom: 124px; }
+#touch button { position: absolute; width: 84px; height: 84px; border-radius: 50%; background: var(--panel); border: 3px solid var(--gold); font-weight: 800; pointer-events: auto; }
+#tDash { right: 22px; bottom: 34px; width: 98px !important; height: 98px !important; } #tUlt { right: 132px; bottom: 30px; } #tBuy { right: 26px; bottom: 144px; }
+#touch #tPause { right: 18px; top: 68px; width: 44px; height: 44px; border-radius: 8px; border: 0; }
+#touch button:active { filter: brightness(1.5); } #tDash.wait { opacity: .45; }
+#touch #tUlt { background: conic-gradient(rgba(255,201,60,.55) var(--fill, 0%), var(--panel) 0); }
+#touch .ready, #touch #tUlt.ready { box-shadow: 0 0 22px var(--gold); background: linear-gradient(#b06a00, #5a3000); }
 .touch #dock { bottom: auto; top: 92px; transform: translateX(-50%) scale(.75); }
+.touch #ultSlot, .touch #buySlot:not(.armed) { display: none; }
 .touch .keys, .touch #dashSlot, .touch #dock kbd, .touch #ornLine { display: none; }
 
 @media (max-width: 760px) {
@@ -153,6 +159,11 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   .card { width: 31vw; padding: 8px; } .card span { font-size: 13px; }
   #treeBox .row { font-size: 12px; white-space: nowrap; }
   #score { font-size: 22px; } #wave { font-size: 16px; }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  #hud { padding: 10px; } #treeBox { left: 12px; top: 12px; width: 44vw; } #treeBox .row { font-size: 14px; }
+  #money { top: 12px; } #center { top: 74px; width: 92vw; } #wave { font-size: 17px; } .touch #dock { top: 148px; }
+  #banner { top: 27%; } #shop { bottom: 250px; }
 }
 @media (max-height: 640px) { .keys { margin-top: 14px; gap: 5px 10px; } .lede { margin: 10px 0 14px; } h1 { font-size: clamp(40px, 13vh, 90px); } }
 @media (prefers-reduced-motion: reduce) { .slot.ready { animation: none; box-shadow: 0 0 16px var(--gold); } #bossCard b { animation: none; } }
@@ -196,7 +207,9 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
 </div>
 
 <div id="touch" hidden>
+  <div id="stickArea"></div>
   <div id="stick"><div id="nub"></div></div>
+  <button id="tPause" aria-label="Pause">II</button>
   <button id="tDash">Dash</button><button id="tUlt">Entry</button><button id="tBuy">Buy</button>
 </div>
 
@@ -233,7 +246,7 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   </form>
 </section>
 
-<section id="paused" class="screen" hidden><div><h2>On a call</h2><p class="lede">Sheru Bhai is negotiating. Press P to come back.</p><button class="go" id="resume">Resume</button></div></section>
+<section id="paused" class="screen" hidden><div><h2>On a call</h2><p class="lede">Sheru Bhai is negotiating. He will be right back.</p><button class="go" id="resume">Resume</button></div></section>
 
 <section id="over" class="screen" hidden>
   <div class="col">
@@ -246,6 +259,6 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   </div>
 </section>
 
-<script type="module" src="./main.js?v=1.5"></script>
+<script type="module" src="./main.js?v=1.6"></script>
 </body>
 </html>

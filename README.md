@@ -34,7 +34,7 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 | R | Restart after game over |
 | Enter or click | Skip the boss cutscene |
 
-On touch screens, use the left stick to move and the Dash, Entry and Buy buttons on the right.
+**On a phone or tablet:** put your left thumb anywhere on the lower left to steer. Sheru aims and throws by himself, even while running away. Dash, Entry and Buy are on the right; tap Dash without steering to jump back from danger. Enemies and bosses are a bit weaker than on a computer. Landscape shows more of the arena.
 
 ### Enemies
 
@@ -120,6 +120,7 @@ Useful settings in `CONFIG`:
 | `GUN.interval` | Throw speed |
 | `CHAOS.stackChance` | How often Chaos Mode happens |
 | `DUEL` | Boss fights: Sheru's health, coin healing, boss growth |
+| `TOUCH` | Difficulty on phones and tablets; 1 means the same as desktop |
 | `BOSS_INTRO` | Set to `false` to turn off the boss cutscenes |
 | `WAVES.naqliOn` | When Naqli Bhai appears; -1 removes him |
 | `CLIPS` | Song files and their volumes |
