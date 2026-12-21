@@ -42,7 +42,8 @@ kbd { display: inline-block; min-width: 1.9em; padding: .05em .45em; text-align:
 #treeBox .row { display: flex; justify-content: space-between; align-items: baseline; text-shadow: 0 2px 4px #000; }
 .bar { height: 20px; border-radius: 6px; background: rgba(0,0,0,.6); border: 3px solid var(--snow); overflow: hidden; }
 .bar > i { display: block; height: 100%; width: 100%; transform-origin: 0 50%; background: var(--cash); transition: transform .15s; }
-.bar.low > i { background: var(--red); }
+.duel .bar { border-color: var(--gold); height: 26px; } .duel .bar > i { background: var(--gold); }
+.bar.low > i, .duel .bar.low > i { background: var(--red); }
 #ornLine { font-size: 14px; text-shadow: 0 2px 4px #000; margin-top: 4px; }
 #center { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); text-align: center; width: min(440px, 38vw); }
 #wave { font: clamp(15px, 2vw, 22px) var(--sign); text-shadow: 0 3px 0 #000; }
@@ -164,7 +165,7 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
 
 <div id="hud" hidden>
   <div id="treeBox">
-    <div class="row"><b>Tree HP</b><span class="num" id="hpText"></span></div>
+    <div class="row"><b id="hpLabel"></b><span class="num" id="hpText"></span></div>
     <div class="bar" id="hpBar"><i></i></div>
     <div id="ornLine"></div>
   </div>

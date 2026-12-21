@@ -30,9 +30,14 @@ const CONFIG = {
     elf:      { hp: 24,  speed: 4.8, dmg: 3,  every: 1.0, radius: 0.8, score: 10,  coins: 1, ult: 3 },
     snowman:  { hp: 105, speed: 2.0, dmg: 8,  every: 1.6, radius: 1.3, score: 30,  coins: 3, ult: 7 },
     reindeer: { hp: 52,  speed: 5.0, dmg: 9,  every: 1.5, radius: 1.2, score: 25,  coins: 2, ult: 5, charge: 16 },
-    santa:    { hp: 950, speed: 1.7, dmg: 16, every: 2.0, radius: 2.8, score: 500, coins: 30, ult: 40, summonEvery: 4.5, boss: true },
-    naqli:    { hp: 460, speed: 6.5, dmg: 9, every: 1.7, radius: 1.2, score: 400, coins: 24, ult: 35, dash: 30, noteDmg: 2, blast: 9.5, boss: true },
-    gift:     { hp: 14,  speed: 0,   dmg: 10, every: 9,   radius: 0.9, score: 5,   coins: 1, ult: 1, fuse: 2.4, blast: 5 },
+    santa:    { hp: 3200, speed: 5.6, dmg: 20, every: 1.0, radius: 2.8, score: 500, coins: 30, ult: 40, special: 2.4, stomp: 7.5, leap: 6.8, leapDmg: 25, boss: true },
+    naqli:    { hp: 2100, speed: 7.5, dmg: 20, every: 1.25, radius: 1.2, score: 400, coins: 24, ult: 35, dash: 32, dashDmg: 11, noteDmg: 4, blast: 9.5, boss: true },
+    gift:     { hp: 14,  speed: 0,   dmg: 16, every: 9,   radius: 0.9, score: 5,   coins: 1, ult: 1, fuse: 2.4, blast: 5 },
+  },
+  DUEL: {                     // boss fights: one on one, the tree is off limits
+    heroHp: 100, healPerCoin: 1, coinsPerFifth: 7,   // the boss drops coins every time he loses a fifth of his health
+    enrageAt: 0.45, chaos: ['gravity', 'blackout', 'surge', 'slippery'],
+    dmgGrowth: 0.08, hpGrowth: 0.1,                 // boss growth per wave after wave 3, on top of the normal wave scaling
   },
   MAX_ENEMIES: 60,
   // Santa comes on waves 5, 10, 15. Naqli Bhai comes naqliOn waves into each set of five: 3, 8, 13. Set naqliOn to -1 to fire him.
@@ -600,7 +605,7 @@ function stopClip(name, fade = 0.5) {
   const t = audio.ctx.currentTime;
   clip.gain.gain.cancelScheduledValues(t); clip.gain.gain.setTargetAtTime(0, t, fade / 4); clip.source.stop(t + fade); clip.source = null;
 }
-// Decides every frame which song should be heard: Gangster Entry over giant mode over the boss over the jingle.
+// Decides every frame which song should be heard: the boss over Gangster Entry over giant mode over the jingle.
 function updateClips() {
   if (!audio.ctx) return;
   const { entry, giant, santa, naqli } = audio.clips, live = game.state === 'play' && game.dying <= 0;
@@ -608,7 +613,7 @@ function updateClips() {
   for (const name in want) { const clip = audio.clips[name]; if (!clip) continue; if (want[name] && !clip.source) playClip(name, true); else if (!want[name]) stopClip(name); }
   if (!live) stopClip('entry', 0.8);
   const t = audio.ctx.currentTime, fadeTo = (param, value) => param.setTargetAtTime(value, t, 0.09);
-  const top = entry?.source ? entry : giant?.source ? giant : santa?.source ? santa : naqli?.source ? naqli : null;
+  const top = santa?.source ? santa : naqli?.source ? naqli : entry?.source ? entry : giant?.source ? giant : null;
   for (const clip of [giant, santa, naqli]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
   fadeTo(audio.music.gain, top ? 0 : 0.42);
 }
@@ -676,18 +681,19 @@ function toggleMute() {
 /* ============================================================ ENTITIES */
 const game = { state: 'title', paused: false, time: 0, real: 0, slow: 0, slowScale: 1, hitstop: 0, trauma: 0, score: 0, coins: 0, dying: 0 };
 const cam = { yaw: 0, pos: new THREE.Vector3(0, 6, -20), look: new THREE.Vector3(), kick: 0, dist: 1 };
-const hero = { x: 0, y: 0, z: -10, vx: 0, vy: 0, vz: 0, yaw: Math.PI, scale: 1, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, dashX: 0, dashZ: 1, stun: 0, safe: 0, step: 0, spin: 0, stomp: 0, ult: 0, side: 1, thrown: 9, run: 0, hips: 0, lag: 0, lagV: 0, bow: 0, bowV: 0 };
+const hero = { x: 0, y: 0, z: -10, vx: 0, vy: 0, vz: 0, yaw: Math.PI, scale: 1, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, dashX: 0, dashZ: 1, stun: 0, safe: 0, step: 0, spin: 0, stomp: 0, ult: 0, side: 1, thrown: 9, run: 0, hips: 0, hp: 100, lag: 0, lagV: 0, bow: 0, bowV: 0 };
 const tree = { hp: 1, maxHp: 1, shake: 0, sqz: 0, opacity: 1, yaw: Math.PI };
 const mods = { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 };
-const stats = { kills: 0, hurt: {}, orders: [], hung: 0 };
+const stats = { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null };
 
-const enemies = Array.from({ length: CONFIG.MAX_ENEMIES + 30 }, () => ({ active: false, type: 'elf', def: CONFIG.ENEMIES.elf, uid: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, hp: 1, maxHp: 1, yaw: 0, phase: 0, flash: 0, freeze: 0, attack: 0, lunge: 0, state: 0, timer: 0, dx: 0, dz: 1, size: 1, stomped: 0, run: 0, lag: 0, lagV: 0, bow: 0, bowV: 0, hand: 1, combo: 0 }));
+const enemies = Array.from({ length: CONFIG.MAX_ENEMIES + 30 }, () => ({ active: false, type: 'elf', def: CONFIG.ENEMIES.elf, uid: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, hp: 1, maxHp: 1, yaw: 0, phase: 0, flash: 0, freeze: 0, attack: 0, lunge: 0, state: 0, timer: 0, dx: 0, dz: 1, size: 1, stomped: 0, run: 0, lag: 0, lagV: 0, bow: 0, bowV: 0, hand: 1, combo: 0, stage: 0, again: false, stateAt: 0, fromX: 0, fromZ: 0, toX: 0, toZ: 0 }));
 let nextUid = 1, aliveCount = 0;
 const shots = Array.from({ length: CONFIG.FX.projectiles }, () => ({ life: 0, kind: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dmg: 0, target: null, uid: 0, size: 1, spin: 0 }));
 const specials = Array.from({ length: 26 }, () => ({ life: 0, b: 'pierce', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dmg: 0, target: null, uid: 0, hits: new Map(), n: 0, t: 0, phase: 0, group: null }));
 const coins = Array.from({ length: CONFIG.FX.coins }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }));
 const particles = Array.from({ length: CONFIG.FX.particles }, () => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0.2, g: 14, r: 1, gr: 1, b: 1 }));
 const fakes = Array.from({ length: 40 }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vz: 0, spin: 0 })); // Naqli Bhai's counterfeit notes
+const zones = Array.from({ length: 6 }, () => ({ life: 0, max: 1, x: 0, z: 0, r: 1, dmg: 0, edge: null, fill: null })); // red circles: leave before they fill up
 const puddles = Array.from({ length: 40 }, () => ({ life: 0, x: 0, z: 0, r: 1 }));
 const rings = Array.from({ length: 12 }, () => ({ life: 0, max: 1, radius: 1, mesh: null }));
 const bolts = Array.from({ length: 48 }, () => ({ life: 0, a: new THREE.Vector3(), b: new THREE.Vector3() }));
@@ -726,6 +732,10 @@ function buildEntities() {
   for (const r of rings) {
     r.mesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     r.mesh.visible = false; scene.add(r.mesh);
+  }
+  const zoneEdge = new THREE.RingGeometry(0.95, 1, 48).rotateX(-Math.PI / 2), zoneFill = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
+  for (const z of zones) for (const [key, geo, opacity] of [['edge', zoneEdge, 0.95], ['fill', zoneFill, 0.38]]) {
+    z[key] = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff2438, transparent: true, opacity, depthWrite: false, fog: false })); z[key].visible = false; scene.add(z[key]);
   }
   for (const s of specials) {
     s.group = new THREE.Group(); s.mesh = new THREE.Mesh(SPECIAL_LOOK.pierce.geo, new THREE.MeshLambertMaterial());
@@ -788,8 +798,8 @@ function spawnEnemy(type, x, z) {
   if (!e) return null;
   const def = CONFIG.ENEMIES[type], W = CONFIG.WAVES, growth = (1 + (wave.n - 1) * W.hpGrowth) * Math.pow(W.hpCompound, wave.n - 1);
   e.active = true; e.type = type; e.def = def; e.uid = nextUid++; e.x = x; e.z = z; e.y = 0; e.vx = e.vy = e.vz = e.kx = e.kz = 0;
-  e.hp = e.maxHp = def.hp * (type === 'gift' ? 1 : growth); e.phase = rand(TAU); e.flash = e.freeze = e.lunge = 0; e.attack = rand(0.2, 0.6);
-  e.state = 0; e.combo = 0; e.hand = 1; e.timer = def.boss ? 2.5 : type === 'gift' ? def.fuse : rand(0.4, 1.4); e.size = type === 'elf' ? rand(0.88, 1.15) : 1; e.stomped = 0;
+  e.hp = e.maxHp = def.hp * (type === 'gift' ? 1 : growth) * (def.boss ? 1 + Math.max(0, wave.n - 3) * CONFIG.DUEL.hpGrowth : 1); e.phase = rand(TAU); e.flash = e.freeze = e.lunge = 0; e.attack = rand(0.2, 0.6);
+  e.state = 0; e.combo = e.stage = 0; e.again = false; e.hand = 1; if (def.boss) e.dx = e.dz = 0; e.timer = def.boss ? 2.5 : type === 'gift' ? def.fuse : rand(0.4, 1.4); e.size = type === 'elf' ? rand(0.88, 1.15) : 1; e.stomped = 0;
   e.run = e.lag = e.lagV = e.bow = e.bowV = 0; e.yaw = Math.atan2(-x, -z); aliveCount++;
   return e;
 }
@@ -807,6 +817,10 @@ function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
   hero.ult = Math.min(100, hero.ult + dmg * 0.012);
   sfx('hit');
   if (dmg > 45) { hitstop(0.035); shake(0.14); }
+  if (e.def.boss) { // every fifth of his health shakes some coins loose, and coins heal Sheru
+    const fifths = Math.ceil(clamp(e.hp / e.maxHp, 0, 1) * 5);
+    if (fifths < wave.fifths) { if (e.hp > 0) dropCoins(e.x, midY(e), e.z, CONFIG.DUEL.coinsPerFifth * (wave.fifths - fifths)); wave.fifths = fifths; }
+  }
   if (e.hp <= 0) killEnemy(e);
 }
 const SOLD = ['SOLD!', 'BOUGHT!', 'MINE NOW!', 'ACQUIRED!', 'NO REFUNDS!', 'PAID IN CASH!'];
@@ -822,9 +836,9 @@ function killEnemy(e) {
   dropCoins(e.x, midY(e), e.z, d.coins);
   sfx('sold');
   if (e.type === 'snowman') addPuddle(e.x, e.z, 2.3);
-  for (let i = 0; i < (d.boss ? 8 : 1); i++) hangOrnament(e);
+  for (let i = 0; i < (d.boss ? 14 : 1); i++) hangOrnament(e);
   if (d.boss) {
-    if (wave.boss === e) wave.boss = null;
+    if (wave.boss === e) endDuel();
     slowmo(0.18, 1.5); shake(1); sfx('boom'); ring(e.x, e.z, 20, 0xffc93c, 1.2); ring(e.x, e.z, 13, 0xd42bd0, 0.8);
     burst(e.x, 4, e.z, 90, 0xffd23c, 17, 0.4); if (e.type === 'santa') announce('Santa: acquired', 'He is your regional manager now'); else announce('Fake returned', 'There is only one Bhai');
     for (const f of fakes) f.life = 0;
@@ -835,16 +849,15 @@ function explodeGift(e, byPlayer) {
   const R = e.def.blast;
   ring(e.x, e.z, R, byPlayer ? 0xffc93c : 0xff2ad0, 0.4); burst(e.x, 1, e.z, 22, byPlayer ? 0xffc93c : 0xff2ad0, 12, 0.3); shake(0.35); sfx('boom', 0.12);
   if (byPlayer) { blast(e.x, e.z, R + 1, 55, 13); return; }
-  if (Math.hypot(e.x, e.z) < R + CONFIG.ARENA.treeRadius) hurtTree(e.def.dmg, 'gift');
   const d = Math.hypot(hero.x - e.x, hero.z - e.z);
-  if (d < R) bumpHero((hero.x - e.x) / (d || 1), (hero.z - e.z) / (d || 1), 20);
+  if (d < R) hurtHero(e.def.dmg, (hero.x - e.x) / (d || 1), (hero.z - e.z) / (d || 1), 20);
 }
 function blast(x, z, radius, dmg, knock, freeze = 0, color = '#ffd98a') {
   for (const e of enemies) {
     if (!e.active) continue;
     const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz);
     if (d > radius + e.def.radius) continue;
-    if (freeze) e.freeze = Math.max(e.freeze, e.def.boss ? freeze * 0.35 : freeze);
+    if (freeze && !(e.def.boss && e.state > 1)) e.freeze = Math.max(e.freeze, e.def.boss ? freeze * 0.35 : freeze);
     damageEnemy(e, dmg * (1 - 0.35 * d / radius), dx / (d || 1), dz / (d || 1), knock, color);
   }
 }
@@ -885,6 +898,19 @@ function bumpHero(dx, dz, force) {
   const lost = Math.min(game.coins, 3); game.coins -= lost; dropCoins(hero.x, 2, hero.z, lost);
   popup(hero.x, 4, hero.z, lost ? '-' + lost + ' coins' : 'OI!', '#ff8a8a', 24); shake(0.3); sfx('thud');
 }
+// Only boss attacks take health, and only during a duel. A dash or a fresh hit makes him untouchable for a moment.
+function hurtHero(base, dx, dz, force, grace = 0.85) {
+  if (!wave.duel || hero.safe > 0 || hero.dash > 0 || game.dying > 0) return false;
+  const dmg = Math.round(base * (1 + Math.max(0, wave.n - 3) * CONFIG.DUEL.dmgGrowth));
+  hero.hp -= dmg; hero.vx = dx * force; hero.vz = dz * force; hero.stun = force > 12 ? 0.24 : 0.1; hero.safe = grace; hero.punch = 1; if (force > 12) hero.vy = 5;
+  popup(hero.x, 4.2, hero.z, '-' + dmg, '#ff5a6a', 36); burst(hero.x, 2, hero.z, 12, 0xff3b4f, 8, 0.24); ui.hurt = Math.min(0.85, ui.hurt + 0.4); shake(0.45); hitstop(0.05); sfx('thud');
+  if (hero.hp <= 0) {
+    hero.hp = 0; stats.lostTo = wave.boss.type; game.dying = 1.6; slowmo(0.2, 1.5); shake(1); sfx('boom'); sfx('over');
+    announce('Outbid!', BOSS_CARDS[wave.boss.type].name + ' owns the North Pole now'); burst(hero.x, 2, hero.z, 90, 0x54d67a, 15, 0.34);
+  }
+  return true;
+}
+function healHero(n) { if (wave.duel && hero.hp < CONFIG.DUEL.heroHp) { hero.hp = Math.min(CONFIG.DUEL.heroHp, hero.hp + n); popup(hero.x, 4, hero.z, '+' + n, '#54d67a', 22); } }
 function dash() {
   if (game.state !== 'play' || game.paused || cut.on || hero.dashCd > 0 || hero.stun > 0) return;
   readMove();
@@ -898,7 +924,7 @@ function gangsterEntry() {
   if (game.state !== 'play' || game.paused || cut.on || hero.ult < 100 || game.dying > 0) return;
   hero.spin = 1; hero.safe = 2; hero.stun = 0; cam.kick = 1;
   slowmo(CONFIG.ULT.slowmo, CONFIG.ULT.slowTime); shake(0.9);
-  if (audio.clips.entry) { playClip('entry', false); sfx('boom'); } else sfx('ult');
+  if (audio.clips.entry && !(wave.boss && audio.clips[wave.boss.type])) { playClip('entry', false); sfx('boom'); } else sfx('ult'); // never talks over a boss theme
   announce('Gangster Entry', 'Bhai has entered the chat');
   $('bars').classList.add('on');
   for (let i = 0; i < 3; i++) ring(hero.x, hero.z, CONFIG.ULT.radius * (1 - i * 0.2), i ? 0xffe9a8 : 0xffc21a, 0.6 + i * 0.12, 0.3 + i * 0.7);
@@ -929,13 +955,13 @@ function aimTarget() {
 }
 
 /* ============================================================ SPAWNER / WAVES */
-const wave = { n: 0, phase: 'fight', queue: [], timer: 0, gates: [], boss: null, shop: 0, chosen: false };
+const wave = { duel: false, fifths: 5, n: 0, phase: 'fight', queue: [], timer: 0, gates: [], boss: null, shop: 0, chosen: false };
 const GATES = [0.5, 4.5, 8.5, 12.5].map(i => i / 16 * TAU);
 function startWave(n) {
   const W = CONFIG.WAVES, count = Math.min(W.max, W.base + n * W.perWave), boss = n % W.bossEvery === 0 ? 'santa' : n % W.bossEvery === W.naqliOn ? 'naqli' : null;
   wave.n = n; wave.phase = 'fight'; wave.boss = null; wave.timer = 0.2; $('shop').hidden = true;
-  wave.queue = [];
-  for (let i = 0; i < count * (boss ? 0.7 : 1); i++) {
+  wave.queue = []; wave.duel = false;
+  for (let i = 0; i < (boss ? 0 : count); i++) {
     const r = Math.random(), deer = n >= 2 ? Math.min(0.28, 0.08 + n * 0.035) : 0, snow = n >= 2 ? Math.min(0.26, 0.1 + n * 0.025) : 0.1;
     wave.queue.push(r < deer ? 'reindeer' : r < deer + snow ? 'snowman' : 'elf');
   }
@@ -945,11 +971,28 @@ function startWave(n) {
     const a = wave.gates[0], r = CONFIG.ARENA.spawnRadius;
     wave.boss = spawnEnemy(boss, Math.sin(a) * r, Math.cos(a) * r);
     if (!audio.clips[boss]) sfx('boss');
-    if (CONFIG.BOSS_INTRO) startCutscene(wave.boss, a); else { announce(BOSS_CARDS[boss].name, BOSS_CARDS[boss].text); shake(0.6); }
+    stopClip('entry', 0.3); // his music, his moment
+    if (CONFIG.BOSS_INTRO) startCutscene(wave.boss, a); else { shake(0.6); startDuel(); }
   }
   else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); }
 }
 const WAVE_LINES = ['They brought their own fingers', 'Everything must go. Especially them.', 'The slop is restocking', 'Hostile takeover in progress', 'Terms and conditions are attacking', 'Now with 20% more antlers'];
+// Every boss fight starts with full health and a surprise weapon that lasts until he is beaten.
+const DUEL_WEAPONS = [['🎹', 'a falling grand piano', 58, 'explode', 2.4, 'B flat. Very flat.'], ['🗡️', 'a sword from a mall kiosk', 46, 'pierce', 1.5, 'Decorative. Mostly.'], ['🚀', 'a budget space program', 34, 'homing', 1.9, 'Launched under budget.'],
+  ['🩴', "grandma's flying slipper", 38, 'boomerang', 1.5, 'It always comes back.'], ['🖥️', 'a golden RTX 5090', 48, 'chain_lightning', 1.7, 'Now with real thunder.'], ['🧊', 'the entire Arctic', 62, 'freeze', 2.6, 'Slightly used, still cold.'],
+  ['🥟', 'one thousand momos', 30, 'bounce', 1.6, 'Steamed and fully weaponised.'], ['🪐', 'a second hand planet', 52, 'orbit', 5.2, 'Get close. Bring friends.'], ['🐐', 'a goat with a law degree', 60, 'pierce', 2, 'Objection! Sustained! Headbutt!'], ['🌶️', "the devil's chutney", 46, 'explode', 1.9, 'Milk will not help.']]
+  .map(([emoji, label, damage, behavior, cooldown, quip]) => ({ emoji, label, damage, behavior, cooldown, quip }));
+let lastDuelWeapon = null;
+function startDuel() {
+  wave.duel = true; wave.fifths = 5; hero.hp = CONFIG.DUEL.heroHp; hero.safe = 1;
+  weapon.saved = weapon.item && { item: weapon.item, left: weapon.left }; // a paid order is put aside, not lost
+  weapon.duel = lastDuelWeapon = pick(DUEL_WEAPONS.filter(w => w !== lastDuelWeapon)); equip(weapon.duel, 'Yours for this fight. ' + weapon.duel.quip);
+}
+function endDuel() {
+  wave.boss = null; wave.duel = false; weapon.duel = weapon.item = null; hero.safe = 2;
+  for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
+  if (weapon.saved) { weapon.item = weapon.saved.item; weapon.left = weapon.saved.left; dressSpecials(weapon.item); weapon.saved = null; }
+}
 function updateWaves(dt) {
   if (wave.phase === 'shop') {
     wave.shop -= dt;
@@ -1014,12 +1057,13 @@ function startCutscene(boss, angle) {
   if (Math.hypot(hero.x + dx * 4, hero.z + dz * 4) < 7) { l = Math.hypot(hero.x, hero.z) || 1; dx = hero.x / l; dz = hero.z / l; }
   cut.dx = dx; cut.dz = dz; hero.vx = hero.vz = hero.y = 0;
 }
-function endCutscene() {
+function endCutscene(fight = true) {
   if (!cut.on) return;
   cut.on = false; const e = cut.boss;
   if (e.active) { e.x = Math.sin(cut.angle) * LAND_AT; e.z = Math.cos(cut.angle) * LAND_AT; e.y = e.vy = e.lunge = e.bow = e.lag = 0; e.timer = 2; }
   document.body.classList.remove('cut'); $('bars').classList.remove('on'); $('bossCard').hidden = true; $('caption').textContent = '';
-  hero.yaw = Math.atan2(cut.dx, cut.dz); hero.safe = 1; clock.last = performance.now();
+  hero.yaw = Math.atan2(cut.dx, cut.dz); clock.last = performance.now();
+  if (fight) startDuel();
 }
 // Naqli Bhai: a slow walk out of the dark, a face-off, and two lines of dialogue.
 const FACEOFF = { walk: 0, chin: 2.3, card: 3.9, stand: 5.7, reply: 7.6, end: 9.4 };
@@ -1116,7 +1160,7 @@ function updateChaos(dt) {
   if (wave.phase !== 'fight') return;
   chaos.timer -= dt;
   if (chaos.timer > 0 || chaos.active.length) return;
-  const C = CONFIG.CHAOS, options = shuffle(CHAOS_IDS.filter(id => !chaos.last.includes(id))), stacked = Math.random() < C.stackChance;
+  const C = CONFIG.CHAOS, options = shuffle((wave.duel ? CONFIG.DUEL.chaos : CHAOS_IDS).filter(id => !chaos.last.includes(id))), stacked = Math.random() < C.stackChance;
   startChaos(options.slice(0, stacked ? 2 : 1));
   chaos.timer = rand(C.minGap, C.maxGap);
 }
@@ -1183,7 +1227,7 @@ async function resolveOrder(text) {
     return validateItem(res.ok ? await res.json() : null, text);
   } catch { return offlineItem(text); } finally { clearTimeout(timer); }
 }
-const weapon = { item: null, left: 0, cd: 0 };
+const weapon = { item: null, left: 0, cd: 0, duel: null, saved: null }; // duel: the free boss-fight weapon
 let buyTicket = 0;
 const orderCost = () => CONFIG.BUY.cost + stats.orders.length * CONFIG.BUY.costStep;
 function openBuy() {
@@ -1209,13 +1253,16 @@ async function submitOrder(value, typed) {
   game.coins -= orderCost(); stats.orders.push({ text, typed });
   closeBuy(); equip(item);
 }
-function equip(item) {
-  weapon.item = item; weapon.left = CONFIG.BUY.duration; weapon.cd = 0.25;
+function equip(item, text = item.quip) {
+  weapon.item = item; weapon.left = CONFIG.BUY.duration; dressSpecials(item);
+  announce(item.emoji + ' ' + item.label, text); sfx('buy'); burst(hero.x, 3, hero.z, 40, SPECIAL_LOOK[item.behavior].color, 10, 0.3);
+}
+function dressSpecials(item) {
+  weapon.cd = 0.25;
   for (const s of specials) { s.life = 0; s.group.visible = false; }
   specialMaterial.map?.dispose();
   specialMaterial.map = canvasTexture(128, 128, g => { g.font = '96px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(item.emoji, 64, 70); });
   specialMaterial.needsUpdate = true;
-  announce(item.emoji + ' ' + item.label, item.quip); sfx('buy'); burst(hero.x, 3, hero.z, 40, SPECIAL_LOOK[item.behavior].color, 10, 0.3);
 }
 function launchSpecial(item, index, count, target) {
   const s = specials.find(o => o.life <= 0);
@@ -1232,8 +1279,9 @@ function launchSpecial(item, index, count, target) {
 }
 function updateWeapon(dt) {
   if (!weapon.item) return;
-  weapon.left -= dt; weapon.cd -= dt;
-  if (weapon.left <= 0) { weapon.item = null; return; }
+  if (weapon.item !== weapon.duel) weapon.left -= dt;
+  weapon.cd -= dt;
+  if (weapon.left <= 0) { weapon.item = weapon.duel; if (weapon.item) { weapon.left = CONFIG.BUY.duration; dressSpecials(weapon.item); } return; }
   if (weapon.cd > 0) return;
   const target = aimTarget() || nearestEnemy(hero.x, hero.z, 22);
   if (!target) return;
@@ -1280,7 +1328,7 @@ function updateSpecials(dt) {
       if (s.life <= 0) break;
       if (!e.active) continue;
       const again = s.hits.get(e.uid);
-      if (again !== undefined && s.t - again < (s.b === 'orbit' || s.b === 'homing' ? 0.5 : 99)) continue;
+      if (again !== undefined && s.t - again < (s.b === 'orbit' || s.b === 'homing' || s.b === 'bounce' ? 0.5 : 99)) continue;
       if ((e.x - s.x) ** 2 + (e.z - s.z) ** 2 > (e.def.radius + reach) ** 2 || Math.abs(s.y - midY(e)) > (e.type === 'santa' ? 4.5 : 2.4)) continue;
       s.hits.set(e.uid, s.t); specialHit(s, e);
     }
@@ -1301,10 +1349,10 @@ function updateHero(dt) {
     if (ray.ray.intersectPlane(aimPlane, aimPoint)) { hero.aimX = aimPoint.x - hero.x; hero.aimZ = aimPoint.z - hero.z; } else { hero.aimX = ray.ray.direction.x; hero.aimZ = ray.ray.direction.z; }
   }
   const al = Math.hypot(hero.aimX, hero.aimZ) || 1; hero.aimX /= al; hero.aimZ /= al;
-  // The camera orbits the tree, so the thing you defend stays in view. Pushing the cursor to a screen edge peeks that way.
+  // The camera orbits the tree, so the thing you defend stays in view. In a duel it locks on to the boss. Pushing the cursor to a screen edge peeks that way.
   if (!input.locked) {
     const edge = Math.max(0, Math.abs(input.mx) - 0.45) / 0.55, peek = input.hover && !idleMouse ? -Math.sign(input.mx) * edge * CONFIG.CAMERA.edgePan : 0;
-    const turn = angleDelta(cam.yaw, Math.atan2(-hero.x, -hero.z) + peek) * (1 - Math.exp(-CONFIG.CAMERA.orbit * dt));
+    const turn = angleDelta(cam.yaw, (wave.duel ? Math.atan2(wave.boss.x - hero.x, wave.boss.z - hero.z) : Math.atan2(-hero.x, -hero.z)) + peek) * (1 - Math.exp(-CONFIG.CAMERA.orbit * dt));
     cam.yaw += clamp(turn, -2.4 * dt, 2.4 * dt);
   }
 
@@ -1358,6 +1406,56 @@ function updateHero(dt) {
   heroRoot.scale.set(hero.scale * (2 - squash), hero.scale * squash * (hero.dash > 0 ? 0.86 : 1), hero.scale * (2 - squash) * (hero.dash > 0 ? 1.25 : 1));
 }
 
+// Both bosses hunt Sheru and ignore the tree. They set e.dx / e.dz as the velocity they want.
+function steerBoss(e, dt, rush) {
+  const d = e.def, hx = hero.x - e.x, hz = hero.z - e.z, hd = Math.hypot(hx, hz) || 1, ux = hx / hd, uz = hz / hd, angry = e.hp < e.maxHp * CONFIG.DUEL.enrageAt, hurry = angry ? 1.3 : 1;
+  const face = k => { e.yaw += angleDelta(e.yaw, Math.atan2(hx, hz)) * Math.min(1, dt * k); };
+  // Walk round the trunk instead of into it.
+  const steer = (x, z, speed) => { const r = Math.hypot(e.x, e.z) || 1, near = clamp(1 - (r - CONFIG.ARENA.treeRadius - d.radius) / 3, 0, 1), into = -(x * e.x + z * e.z) / r, turn = e.x * uz - e.z * ux > 0 ? 1 : -1; if (near > 0 && into > 0) { x += e.z / r * turn * near * 1.6 * -1; z += -e.x / r * turn * near * 1.6 * -1; const l = Math.hypot(x, z) || 1; x /= l; z /= l; } e.dx = x * speed; e.dz = z * speed; };
+  if (angry && !e.stage) { e.stage = 1; popup(e.x, midY(e) + 4, e.z, e.type === 'santa' ? 'NAUGHTY LIST!' : 'FULL PRICE NOW!', '#ff2438', 44); ring(e.x, e.z, 12, 0xff2438, 0.6); shake(0.6); sfx('boss'); }
+  if (e.type === 'santa') {
+    // 0 chase, 1 stomp wind-up, 2 leaping, 3 recover
+    if (e.state === 0) {
+      face(5); steer(ux, uz, hd > 3.6 ? d.speed * hurry : 0);
+      if (e.timer <= 0) {
+        e.timer = d.special / hurry;
+        if (++e.combo % 2) startLeap(e); else { summonGifts(e); e.timer = d.special * 0.8 / hurry; }
+      } else if (hd < 6 && e.attack <= 0) { e.state = 1; e.stateAt = 0.75 / hurry; addZone(e.x, e.z, d.stomp, e.stateAt, d.dmg); }
+    } else if (e.state === 1) { e.dx = e.dz = 0; e.stateAt -= dt; if (e.stateAt <= 0) { e.lunge = 1; e.state = 3; e.stateAt = 0.55; } }
+    else if (e.state === 2) {
+      e.stateAt -= dt; const t = clamp(1 - e.stateAt / 1.05, 0, 1); e.dx = e.dz = 0; e.x = e.fromX + (e.toX - e.fromX) * t; e.z = e.fromZ + (e.toZ - e.fromZ) * t; e.y = Math.sin(t * Math.PI) * 7; e.vy = 0;
+      if (t >= 1) { e.y = 0; e.lunge = 1; if (angry && !e.again) { e.again = true; startLeap(e); } else { e.again = false; e.state = 3; e.stateAt = 0.8 / hurry; } }
+    } else { e.dx = e.dz = 0; e.stateAt -= dt; if (e.stateAt <= 0) { e.state = 0; e.attack = d.every; } }
+    return;
+  }
+  // Naqli Bhai: 0 circle and throw, 1 dash wind-up, 2 dash, 3 charge Naqli Entry
+  if (e.state === 0) {
+    const spin = e.combo % 2 ? 1 : -1, pull = clamp((hd - 9) * 0.4, -1, 1); face(9); steer(ux * pull + uz * spin * 0.8, uz * pull - ux * spin * 0.8, d.speed * hurry);
+    if (e.attack <= 0 && hd < 24) { e.attack = d.every / rush / hurry; const lead = hd / 17 * 0.6; throwFakes(e, hx + hero.vx * lead, hz + hero.vz * lead, angry ? 2 : 1); }
+    if (e.timer <= 0) { e.combo++; if (e.combo % 3 === 0) { e.state = 3; e.timer = 1.25 / hurry; addZone(e.x, e.z, d.blast, e.timer, d.dmg); popup(e.x, 6, e.z, 'NAQLI ENTRY', '#ff4a5e', 34); sfx('zap'); } else { e.state = 1; e.timer = 0.5 / hurry; ring(e.x, e.z, 3, 0xff2438, 0.4); } }
+  } else if (e.state === 1) { face(20); e.dx = e.dz = 0; e.toX = ux; e.toZ = uz; if (e.timer <= 0) { e.state = 2; e.timer = 0.45; sfx('dash'); } }
+  else if (e.state === 2) { e.dx = e.toX * d.dash; e.dz = e.toZ * d.dash; e.yaw = Math.atan2(e.toX, e.toZ); burst(e.x, 1.4, e.z, 1, 0xff2438, 2, 0.3, 3); if (e.timer <= 0) { if (angry && !e.again) { e.again = true; e.state = 1; e.timer = 0.32; } else { e.again = false; e.state = 0; e.timer = 2 / hurry; } } }
+  else { e.dx = e.dz = 0; if (e.timer <= 0) { e.state = 0; e.timer = 2.2 / hurry; e.lunge = 1; burst(e.x, 1, e.z, 40, 0xff2438, 14, 0.32); } }
+}
+function startLeap(e) {
+  let x = hero.x + hero.vx * 0.45, z = hero.z + hero.vz * 0.45; const r = Math.hypot(x, z) || 1, k = clamp(r, CONFIG.ARENA.treeRadius + 3, CONFIG.ARENA.radius - 1) / r; x *= k; z *= k;
+  e.state = 2; e.stateAt = 1.05; e.fromX = e.x; e.fromZ = e.z; e.toX = x; e.toZ = z; e.yaw = Math.atan2(x - e.x, z - e.z); addZone(x, z, e.def.leap, 1.05, e.def.leapDmg); sfx('dash');
+}
+function addZone(x, z, r, time, dmg) {
+  const o = zones.find(q => q.life <= 0); if (!o) return;
+  Object.assign(o, { x, z, r, dmg, life: time, max: time });
+  for (const m of [o.edge, o.fill]) { m.position.set(x, m === o.edge ? 0.13 : 0.11, z); m.visible = true; } o.edge.scale.set(r, 1, r); o.fill.scale.set(0.01, 1, 0.01);
+}
+function updateZones(dt) {
+  for (const o of zones) {
+    if (o.life <= 0) continue;
+    o.life -= dt; const k = o.r * clamp(1 - o.life / o.max, 0.01, 1); o.fill.scale.set(k, 1, k);
+    if (o.life > 0) continue;
+    o.edge.visible = o.fill.visible = false; ring(o.x, o.z, o.r * 1.1, 0xff2438, 0.4); burst(o.x, 0.4, o.z, 34, 0xffffff, 12, 0.3); shake(0.6); sfx('boom', 0.1);
+    const dx = hero.x - o.x, dz = hero.z - o.z, l = Math.hypot(dx, dz);
+    if (l < o.r + 0.3 && hero.y < 3) hurtHero(o.dmg, dx / (l || 1), dz / (l || 1), 26);
+  }
+}
 function updateEnemies(dt) {
   const A = CONFIG.ARENA, beat = Math.max(0, Math.sin(game.time * 9)), rush = (chaos.on.surge ? 1.35 : 1) * Math.min(1.6, 1 + (wave.n - 1) * CONFIG.WAVES.speedGrowth);
   for (let i = 0; i < enemies.length; i++) {
@@ -1382,27 +1480,12 @@ function updateEnemies(dt) {
         const w = Math.sin(e.phase * 1.4) * 7; wantX = e.dx * d.charge - e.dz * w; wantZ = e.dz * d.charge + e.dx * w; e.yaw = Math.atan2(wantX, wantZ);
         if (e.timer <= 0) { e.state = 3; e.timer = 0.9; }
       } else if (e.timer <= 0) e.state = 0;
-    } else if (e.type === 'naqli') {
-      // 0 circle the tree and throw fake cash, 1 wind up, 2 dash at Sheru, 3 charge his own Gangster Entry
-      const hx = hero.x - e.x, hz = hero.z - e.z, hd = Math.hypot(hx, hz) || 1;
-      if (e.state !== 2) e.yaw += angleDelta(e.yaw, Math.atan2(hx, hz)) * Math.min(1, dt * 8);
-      if (e.state === 0) {
-        const spin = e.combo % 2 ? 1 : -1, pull = clamp((dist - 10) * 0.5, -1, 1);
-        wantX = (tz * spin * (1 - Math.abs(pull) * 0.6) + tx * pull) * d.speed; wantZ = (-tx * spin * (1 - Math.abs(pull) * 0.6) + tz * pull) * d.speed;
-        if (e.attack <= 0 && active && dist < 24) { e.attack = d.every / rush; throwFakes(e, e.hand > 0 ? -e.x : hx, e.hand > 0 ? -e.z : hz); }
-        if (e.timer <= 0 && dist < 16) { e.combo++; e.state = e.combo % 3 === 0 ? 3 : 1; e.timer = e.state === 3 ? 1.4 : 0.55; if (e.state === 3) { popup(e.x, 6, e.z, 'NAQLI ENTRY', '#ff4a5e', 34); ring(e.x, e.z, d.blast, 0xff2438, 1.4); sfx('zap'); } }
-      } else if (e.state === 1) { e.dx = hx / hd; e.dz = hz / hd; if (e.timer <= 0) { e.state = 2; e.timer = 0.42; sfx('dash'); } }
-      else if (e.state === 2) { wantX = e.dx * d.dash; wantZ = e.dz * d.dash; e.yaw = Math.atan2(e.dx, e.dz); burst(e.x, 1.4, e.z, 1, 0xff2438, 2, 0.3, 3); if (e.timer <= 0) { e.state = 0; e.timer = 2.4; } }
-      else if (e.timer <= 0) {
-        e.state = 0; e.timer = 3; e.lunge = 1; ring(e.x, e.z, d.blast, 0xff2438, 0.45); ring(e.x, e.z, d.blast * 0.7, 0x2a0a12, 0.6); burst(e.x, 1, e.z, 40, 0xff2438, 14, 0.32); shake(0.7); sfx('boom');
-        if (dist < d.blast + A.treeRadius) hurtTree(d.dmg, e.type);
-        if (hd < d.blast) bumpHero(hx / hd, hz / hd, 26);
-      }
+    } else if (d.boss) {
+      if (active) steerBoss(e, dt, rush); wantX = e.dx; wantZ = e.dz;
     } else {
       e.yaw += angleDelta(e.yaw, Math.atan2(tx, tz)) * Math.min(1, dt * 6);
       if (dist > reach + 0.1) { const zig = e.type === 'elf' ? Math.sin(e.phase * 0.35 + e.uid) * 0.55 : 0; wantX = (tx - tz * zig) * d.speed; wantZ = (tz + tx * zig) * d.speed; }
       if (e.type === 'snowman' && active && e.timer <= 0) { e.timer = 2.4; addPuddle(e.x, e.z, 1.7); }
-      if (e.type === 'santa' && active && e.timer <= 0) summonGifts(e);
     }
     e.vx = wantX * pace; e.vz = wantZ * pace;
     const fx = Math.sin(e.yaw), fz = Math.cos(e.yaw), ux = e.vx + e.kx, uz = e.vz + e.kz;
@@ -1422,29 +1505,30 @@ function updateEnemies(dt) {
       e.x *= reach / r; e.z *= reach / r; r = reach;
       if (e.type === 'reindeer' && e.state === 2) { hurtTree(d.dmg, e.type); e.state = 3; e.timer = 1.1; e.kx = e.x / r * 14; e.kz = e.z / r * 14; e.vy = 5; }
     }
-    if (e.type !== 'reindeer' && e.type !== 'gift' && e.type !== 'naqli' && active && r < reach + 0.4 && e.attack <= 0) { e.attack = d.every / rush; e.lunge = 1; hurtTree(d.dmg, e.type); if (e.type === 'santa') { ring(e.x, e.z, 7, 0xff3b4f, 0.4); shake(0.4); } }
+    if (e.type !== 'reindeer' && e.type !== 'gift' && !d.boss && active && r < reach + 0.4 && e.attack <= 0) { e.attack = d.every / rush; e.lunge = 1; hurtTree(d.dmg, e.type); }
     if (active && e.type !== 'gift') {
       const hx = hero.x - e.x, hz = hero.z - e.z, hd = Math.hypot(hx, hz), touch = d.radius * 0.75 + 0.55;
       if (hd < touch && hero.y < 2.5) {
-        if (hero.scale > 1.6) damageEnemy(e, 4, -hx / (hd || 1), -hz / (hd || 1), 12);
+        if (d.boss) { if (e.state === 2 && e.type === 'naqli') hurtHero(d.dashDmg, hx / (hd || 1), hz / (hd || 1), 22); }
+        else if (hero.scale > 1.6) damageEnemy(e, 4, -hx / (hd || 1), -hz / (hd || 1), 12);
         else if (e.type !== 'elf' || (e.uid % 3 === 0)) bumpHero(hx / (hd || 1), hz / (hd || 1), e.type === 'elf' ? 9 : 18);
       }
     }
   }
 }
 function summonGifts(e) {
-  e.timer = e.def.summonEvery; e.lunge = 1; popup(e.x, 8, e.z, pick(['HO.', 'HO HO H0.', 'GIFT.EXE', 'MERRY ERROR']), '#ff7ae8', 34); sfx('zap');
-  for (let i = 0; i < 2 + Math.min(3, wave.n / 5 | 0); i++) {
+  e.lunge = 1; popup(e.x, 8, e.z, pick(['HO.', 'HO HO H0.', 'GIFT.EXE', 'MERRY ERROR']), '#ff7ae8', 34); sfx('zap');
+  for (let i = 0; i < 3 + Math.min(3, wave.n / 5 | 0); i++) {
     const g = spawnEnemy('gift', e.x + rand(-1, 1), e.z + rand(-1, 1)); if (!g) return;
-    const atHero = i === 0, a = rand(TAU), tx = atHero ? hero.x : Math.sin(a) * 6.5, tz = atHero ? hero.z : Math.cos(a) * 6.5;
-    g.y = 4; g.vy = 11; g.dx = (tx - g.x) / 1.15; g.dz = (tz - g.z) / 1.15; g.timer += 1.1;
+    const atHero = i === 0, a = rand(TAU), reach = atHero ? 0 : rand(4, 8), tx = hero.x + Math.sin(a) * reach, tz = hero.z + Math.cos(a) * reach;
+    g.y = 4; g.vy = 11; g.dx = (tx - g.x) / 1.15; g.dz = (tz - g.z) / 1.15; g.timer = 1.15 + rand(0.7, 1.3);
   }
 }
-function throwFakes(e, dx, dz) {
+function throwFakes(e, dx, dz, spread) {
   const a = Math.atan2(dx, dz); e.hand = -e.hand; e.lunge = 1; sfx('throw', 0);
-  for (let i = -1; i <= 1; i++) {
+  for (let i = -spread; i <= spread; i++) {
     const f = fakes.find(o => o.life <= 0); if (!f) return;
-    f.life = 1.7; f.x = e.x + Math.sin(a) * 1.4; f.z = e.z + Math.cos(a) * 1.4; f.y = 2.2; f.vx = Math.sin(a + i * 0.2) * 15; f.vz = Math.cos(a + i * 0.2) * 15; f.spin = rand(TAU);
+    f.life = 1.7; f.x = e.x + Math.sin(a) * 1.4; f.z = e.z + Math.cos(a) * 1.4; f.y = 2.2; f.vx = Math.sin(a + i * 0.2) * 17; f.vz = Math.cos(a + i * 0.2) * 17; f.spin = rand(TAU);
   }
 }
 function updateFakes(dt) {
@@ -1452,10 +1536,10 @@ function updateFakes(dt) {
     if (f.life <= 0) continue;
     f.life -= dt; f.spin += dt * 13; f.x += f.vx * dt; f.z += f.vz * dt; f.y = damp(f.y, 1.5, 3, dt);
     const dx = f.x - hero.x, dz = f.z - hero.z;
-    if (dx * dx + dz * dz < (1.1 * hero.scale) ** 2 && hero.y < 2.5) { // block it with your body, or shred it with a dash
-      const l = Math.hypot(f.vx, f.vz); if (hero.scale < 1.6) bumpHero(f.vx / l, f.vz / l, 9);
+    if (dx * dx + dz * dz < (1.1 * hero.scale) ** 2 && hero.y < 2.5) { // a dash shreds it
+      const l = Math.hypot(f.vx, f.vz); hurtHero(CONFIG.ENEMIES.naqli.noteDmg, f.vx / l, f.vz / l, 7, 0.4);
       f.life = 0; burst(f.x, f.y, f.z, 6, 0xff2438, 5, 0.2);
-    } else if (f.x * f.x + f.z * f.z < (CONFIG.ARENA.treeRadius + 0.3) ** 2) { f.life = 0; hurtTree(CONFIG.ENEMIES.naqli.noteDmg, 'elf'); }
+    } else if (f.x * f.x + f.z * f.z < (CONFIG.ARENA.treeRadius + 0.3) ** 2) { f.life = 0; burst(f.x, f.y, f.z, 5, 0xff2438, 4, 0.18); } // the tree makes good cover
   }
 }
 function updateGuards(dt) {
@@ -1493,7 +1577,7 @@ function updatePickups(dt) {
     if (c.life < 15.4 && (d < reach || wave.phase === 'shop')) { const k = Math.min(1, dt * 10); c.vx += (dx / d * 26 - c.vx) * k; c.vz += (dz / d * 26 - c.vz) * k; c.vy = (1.4 - c.y) * 6; }
     else { c.vy -= (chaos.on.gravity ? 8 : 26) * dt; if (c.y <= 0.35 && c.vy < 0) { c.y = 0.35; c.vy *= -0.4; c.vx *= 0.6; c.vz *= 0.6; } }
     c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
-    if (d < 1.3 * hero.scale && c.life < 15.4) { c.life = 0; game.coins++; game.score += 2 * scoreMult(); sfx('coin', 0.03); burst(c.x, 1.4, c.z, 2, 0xffd23c, 3, 0.14); }
+    if (d < 1.3 * hero.scale && c.life < 15.4) { c.life = 0; game.coins++; healHero(CONFIG.DUEL.healPerCoin); game.score += 2 * scoreMult(); sfx('coin', 0.03); burst(c.x, 1.4, c.z, 2, 0xffd23c, 3, 0.14); }
   }
   for (const p of puddles) p.life -= dt;
 }
@@ -1514,7 +1598,7 @@ function updateEffects(dt) {
 }
 function updateGame(dt) {
   game.time += dt;
-  updateHero(dt); updateWaves(dt); updateChaos(dt); updateEnemies(dt); updateGuards(dt); updateWeapon(dt); updateShots(dt); updateFakes(dt); updateSpecials(dt); updatePickups(dt);
+  updateHero(dt); updateWaves(dt); updateChaos(dt); updateEnemies(dt); updateGuards(dt); updateWeapon(dt); updateShots(dt); updateFakes(dt); updateZones(dt); updateSpecials(dt); updatePickups(dt);
 }
 
 /* ============================================================ RENDER */
@@ -1529,7 +1613,7 @@ function updateCamera(rdt) {
     cam.pos.copy(camera.position); cam.look.set(1.9, 2.2, -10); return;
   }
   if (cut.on) { cutsceneCamera(rdt); return; }
-  cam.kick = damp(cam.kick, 0, game.slow > 0 ? 1.2 : 4, rdt); cam.dist = damp(cam.dist, chaos.on.giant ? 1.45 : 1, 4, rdt);
+  cam.kick = damp(cam.kick, 0, game.slow > 0 ? 1.2 : 4, rdt); cam.dist = damp(cam.dist, chaos.on.giant ? 1.45 : wave.duel ? 1.18 : 1, 4, rdt);
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), dist = C.distance * cam.dist * (1 - cam.kick * 0.32), h = C.height * cam.dist * (1 - cam.kick * 0.42);
   _v.set(hero.x - s * dist, h, hero.z - c * dist); cam.pos.lerp(_v, 1 - Math.exp(-11 * rdt));
   _v.set(hero.x + s * C.lookAhead, 1.6 * hero.scale, hero.z + c * C.lookAhead); cam.look.lerp(_v, 1 - Math.exp(-14 * rdt));
@@ -1587,7 +1671,7 @@ function drawEntities() {
     else if (e.type === 'reindeer') { const wind = e.state === 1; rz = Math.sin(p * 1.4) * (e.state === 2 ? 0.16 : 0.05); act = e.state === 2 ? 1 : 0; rx = wind ? -0.2 + Math.sin(game.time * 50) * 0.05 : e.state === 2 ? Math.sin(p * 2) * 0.12 : e.state === 3 ? 0.12 : 0; y += e.state === 2 ? Math.abs(sin) * 0.55 : Math.abs(sin) * 0.06; }
     else if (e.type === 'santa') { rz = sin * 0.05; y += Math.abs(Math.cos(p)) * 0.16 * e.run; rx = e.lunge * 0.12; act = e.lunge; twist = e.lunge * 0.55; if (Math.sin(game.time * 23 + 5 * Math.sin(game.time * 3.1)) > 0.93) { ox = rand(-0.6, 0.6); sy = rand(0.92, 1.12); ry += rand(-0.3, 0.3); } }
     else if (e.type === 'naqli') {
-      const charge = e.state === 3 ? 1 : 0; y += Math.abs(Math.cos(p)) * 0.12 * e.run + (charge ? (1.4 - e.timer) * 1.1 : 0); rx = e.state === 2 ? 0.3 : 0; act = (charge ? 1 : e.lunge) * e.hand; twist = -act * 0.32;
+      const charge = e.state === 3 ? 1 : 0; y += Math.abs(Math.cos(p)) * 0.12 * e.run + (charge ? Math.max(0, 1.25 - e.timer) * 1.2 : 0); rx = e.state === 2 ? 0.3 : 0; act = (charge ? 1 : e.lunge) * e.hand; twist = -act * 0.32;
       if (Math.sin(game.time * 19 + 4 * Math.sin(game.time * 2.3)) > 0.965) ox = rand(-0.35, 0.35); // the copy is not quite stable
     }
     else { const f = clamp(1 - e.timer / 3, 0, 1); sx = sy = 1 + Math.sin(game.time * (10 + f * 34)) * 0.12 * (0.4 + f); ry = game.time * 2 + e.uid; }
@@ -1632,10 +1716,11 @@ function updateHud(rdt) {
   $('hurt').style.opacity = ui.hurt = Math.max(0, ui.hurt - rdt * 1.6);
   if (game.slow <= 0) $('bars').classList.remove('on');
   ui.tick -= rdt; if (ui.tick > 0) return; ui.tick = 0.08;
-  setText('hpText', Math.ceil(tree.hp) + ' / ' + tree.maxHp); setFill(fills.hp, tree.hp / tree.maxHp); $('hpBar').classList.toggle('low', tree.hp < tree.maxHp * 0.3);
+  const hp = wave.duel ? hero.hp : tree.hp, maxHp = wave.duel ? CONFIG.DUEL.heroHp : tree.maxHp;
+  setText('hpLabel', wave.duel ? 'Sheru HP' : 'Tree HP'); $('treeBox').classList.toggle('duel', wave.duel); setText('hpText', Math.ceil(hp) + ' / ' + maxHp); setFill(fills.hp, hp / maxHp); $('hpBar').classList.toggle('low', hp < maxHp * 0.3);
   const buffs = Math.min(stats.hung, CONFIG.ORNAMENT.max);
-  setText('ornLine', `${stats.hung} ornaments: +${Math.ceil(buffs / 2) * CONFIG.ORNAMENT.hp * 2} HP, +${Math.round(Math.floor(buffs / 2) * CONFIG.ORNAMENT.fire * 200)}% throw speed`);
-  setText('wave', wave.phase === 'shop' ? 'Shopping Break' : `Wave ${wave.n} · ${wave.queue.length + aliveCount} left`);
+  setText('ornLine', wave.duel ? 'The tree is safe. Coins heal you.' : `${stats.hung} ornaments: +${Math.ceil(buffs / 2) * CONFIG.ORNAMENT.hp * 2} HP, +${Math.round(Math.floor(buffs / 2) * CONFIG.ORNAMENT.fire * 200)}% throw speed`);
+  setText('wave', wave.phase === 'shop' ? 'Shopping Break' : wave.boss ? 'Boss fight' : `Wave ${wave.n} · ${wave.queue.length + aliveCount} left`);
   setText('score', game.score.toLocaleString('en')); setText('coins', game.coins + ' coins'); const mult = scoreMult(); setText('mult', mult > 1 ? '×' + mult : '');
   $('chaosTag').hidden = !chaos.active.length;
   if (chaos.active.length) { const label = chaos.active.map(id => CHAOS_EVENTS[id].name).join(' + '); if (ui.cache.get('chaos') !== label) { ui.cache.set('chaos', label); $('chaosTag').children[0].textContent = label; } setFill(fills.chaos, chaos.left / CONFIG.CHAOS.duration); }
@@ -1643,7 +1728,7 @@ function updateHud(rdt) {
   if (wave.phase === 'shop') { const h = $('shop').children[0], t = wave.chosen ? 'Nice purchase' : `Pick one: ${Math.ceil(wave.shop)}`; if (h.textContent !== t) h.textContent = t; }
   setFill(fills.dash, 1 - hero.dashCd / CONFIG.HERO.dashCooldown); setFill(fills.ult, hero.ult / 100); $('ultSlot').classList.toggle('ready', hero.ult >= 100); setText('ultText', hero.ult >= 100 ? 'Ready. Make an entrance' : `Charging ${Math.floor(hero.ult)}%`);
   const w = weapon.item; $('buySlot').classList.toggle('ready', !w && game.coins >= orderCost());
-  setText('buyName', w ? w.emoji + ' ' + w.label : 'Buy Order'); setText('buyInfo', w ? `${w.behavior.replace('_', ' ')}, ${w.damage} dmg, ${Math.ceil(weapon.left)}s` : game.coins >= orderCost() ? 'Type a weapon' : `Needs ${orderCost()} coins`); setFill(fills.buy, w ? weapon.left / CONFIG.BUY.duration : game.coins / orderCost());
+  setText('buyName', w ? w.emoji + ' ' + w.label : 'Buy Order'); setText('buyInfo', w ? `${w.behavior.replace('_', ' ')}, ${w.damage} dmg, ${w === weapon.duel ? 'boss fight' : Math.ceil(weapon.left) + 's'}` : game.coins >= orderCost() ? 'Type a weapon' : `Needs ${orderCost()} coins`); setFill(fills.buy, w === weapon.duel && w ? 1 : w ? weapon.left / CONFIG.BUY.duration : game.coins / orderCost());
 }
 function drawOverlay(rdt) {
   const g = ctx2d, W = ui.w, H = ui.h; g.clearRect(0, 0, W, H);
@@ -1672,7 +1757,7 @@ const FUNNY = /goat|duck|slipper|sock|grand|haunted|tax|divorce|fart|banana|uncl
 function verdict() {
   const best = [...stats.orders].sort((a, b) => funny(b) - funny(a))[0], worst = Object.entries(stats.hurt).sort((a, b) => b[1] - a[1]).find(([id]) => id !== 'none');
   const rank = wave.n >= 15 ? 'North Pole billionaire' : wave.n >= 10 ? 'Certified arctic tycoon' : wave.n >= 5 ? 'Regional snow manager' : wave.n >= 3 ? 'Part-time landlord' : 'Unpaid intern';
-  return `${rank}. Sheru Bhai hung ${stats.hung} ornament${stats.hung === 1 ? '' : 's'}${best ? `, spent company money on "${best.text}"` : ', never placed a single buy order'}, and ${worst ? `lost the most to "${CHAOS_EVENTS[worst[0]].name}"` : 'has only himself to blame'}.`;
+  return `${rank}. Sheru Bhai hung ${stats.hung} ornament${stats.hung === 1 ? '' : 's'}${best ? `, spent company money on "${best.text}"` : ', never placed a single buy order'}, and ${stats.lostTo ? `was outbid by ${BOSS_CARDS[stats.lostTo].name}` : worst ? `lost the most to "${CHAOS_EVENTS[worst[0]].name}"` : 'has only himself to blame'}.`;
 }
 const funny = o => (o.typed ? 30 : 0) + (FUNNY.test(o.text) ? 25 : 0) + o.text.length;
 function gameOver() {
@@ -1685,19 +1770,20 @@ function gameOver() {
 }
 function startGame() {
   initAudio(); for (const name in audio.clips) stopClip(name, 0.1);
-  endCutscene();
+  endCutscene(false);
   Object.assign(game, { state: 'play', paused: false, time: 0, slow: 0, hitstop: 0, trauma: 0, score: 0, coins: CONFIG.BUY.startCoins, dying: 0 });
   Object.assign(hero, { x: 0, y: 0, z: -11, vx: 0, vy: 0, vz: 0, yaw: Math.PI, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, stun: 0, safe: 0, spin: 0, ult: CONFIG.ULT.startCharge });
   Object.assign(tree, { hp: CONFIG.TREE.hp, maxHp: CONFIG.TREE.hp, shake: 0, sqz: 0 });
   Object.assign(mods, { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 });
-  Object.assign(stats, { kills: 0, hurt: {}, orders: [], hung: 0 });
+  Object.assign(stats, { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null });
   for (const e of enemies) e.active = false; aliveCount = 0;
   for (const list of [shots, fakes, specials, coins, particles, puddles, bolts, popups]) for (const o of list) o.life = 0;
   for (const s of specials) s.group.visible = false;
   for (const r of rings) { r.life = 0; r.mesh.visible = false; }
   for (const g of guards) { g.active = false; g.x = g.z = 0; g.root.visible = false; }
   ornaments.length = 0; freeSpots = shuffle(Array.from({ length: CONFIG.ORNAMENT.max }, (_, i) => i));
-  weapon.item = null; endChaos(); chaos.last = []; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
+  weapon.item = weapon.duel = weapon.saved = null; wave.duel = false; for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
+  endChaos(); chaos.last = []; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
   for (const id of ['title', 'over', 'paused', 'buy']) $(id).hidden = true;
   $('hud').hidden = false; $('touch').hidden = !input.touch; document.activeElement.blur(); clock.last = performance.now();
   startWave(1); announce('Buy the North Pole', 'Protect the tree from the slop');

@@ -10,7 +10,7 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 
 ## How to play
 
-**Goal:** keep the tree alive for as many waves as you can. If its HP reaches zero, Sheru Bhai goes bankrupt. Enemies can't kill Sheru himself; they only knock him around and make him drop coins.
+**Goal:** keep the tree alive for as many waves as you can. If its HP reaches zero, Sheru Bhai goes bankrupt. Normal enemies can't kill Sheru himself; they only knock him around and make him drop coins. Bosses can.
 
 1. **Run and aim.** Sheru throws cash and gifts on his own. Point the mouse roughly at the enemies you want hit.
 2. **Collect coins.** Sold enemies drop them. Coins pay for Buy Orders.
@@ -43,13 +43,23 @@ On touch screens, use the left stick to move and the Dash, Entry and Buy buttons
 | Six-fingered elf | Fast and weak, comes in crowds |
 | Melting snowman | Slow and tough, leaves slippery puddles |
 | Spaghetti reindeer | Stops, shakes, then charges in a wobbly line |
-| Naqli Bhai | Boss on waves 3, 8, 13 and so on. A counterfeit Sheru in a black suit: he throws fake cash, dashes at you and copies your Gangster Entry |
+| Naqli Bhai | Boss on waves 3, 8, 13 and so on. A counterfeit Sheru in a black suit: throws fake cash, dashes and copies your Gangster Entry |
 | Uncanny Santa | Boss on every 5th wave. Throws glitchy gifts that explode |
+
+### Boss fights
+
+Boss waves are one-on-one duels. The bosses ignore the tree and hunt Sheru, and nothing else attacks.
+
+- Sheru gets his own health bar, full at the start of every duel. If it runs out, the game is over.
+- He gets a random free weapon that lasts for the whole fight.
+- Red circles on the ground show where an attack will land. Leave before they fill up, or dash through the hit.
+- Bosses drop coins as they lose health, and every coin heals Sheru by 1.
+- Below 45% health a boss gets angry: faster, with double leaps or double dashes.
+- Hide behind the tree to block Naqli Bhai's fake cash.
 
 ### Tips
 
 - Shoot Santa's gifts before they go off. The blast then hurts his side instead of your tree.
-- When Naqli Bhai rises up inside a red ring, get out of the circle. Dash through his fake notes to shred them before they reach the tree.
 - Go for reindeer while they shake. That is your warning before the charge.
 - Every ornament helps: they raise the tree's HP and your throw speed, up to 150 ornaments.
 - Use the radar in the corner to spot enemies attacking the far side of the tree.
@@ -105,6 +115,7 @@ Useful settings in `CONFIG`:
 | `WAVES.hpCompound` | How hard late waves get |
 | `GUN.interval` | Throw speed |
 | `CHAOS.stackChance` | How often Chaos Mode happens |
+| `DUEL` | Boss fights: Sheru's health, coin healing, boss growth |
 | `BOSS_INTRO` | Set to `false` to turn off the boss cutscenes |
 | `WAVES.naqliOn` | When Naqli Bhai appears; -1 removes him |
 | `CLIPS` | Song files and their volumes |
