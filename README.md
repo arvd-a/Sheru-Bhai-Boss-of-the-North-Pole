@@ -15,7 +15,7 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 1. **Run and aim.** Sheru throws cash and gifts on his own. Point the mouse roughly at the enemies you want hit.
 2. **Collect coins.** Sold enemies drop them. Coins pay for Buy Orders.
 3. **Press B early.** You start with 30 coins and the first order costs 15. Type anything and it becomes a weapon for 32 seconds. Each order costs 5 more than the last.
-4. **Press Q when it glows.** Gangster Entry hits everything around you.
+4. **Press Q when it glows.** Gangster Entry hits everything around you. Time stops while Sheru makes his entrance, so it is safe to use in a tight spot.
 5. **Pick an upgrade** between waves with 1, 2 or 3. You have 10 seconds.
 
 ### Controls
@@ -32,7 +32,7 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 | P or Esc | Pause |
 | M | Mute |
 | R | Restart after game over |
-| Enter or click | Skip the boss cutscene |
+| Enter or click | Skip the boss cutscene (Enter also skips Sheru's own scenes) |
 
 **On a phone or tablet:** put your left thumb anywhere on the lower left to steer. Sheru aims and throws by himself, even while running away. Dash, Entry and Buy are on the right; tap Dash without steering to jump back from danger. Enemies and bosses are a bit weaker than on a computer. Landscape shows more of the arena.
 
@@ -121,6 +121,7 @@ Useful settings in `CONFIG`:
 | `CHAOS.stackChance` | How often Chaos Mode happens |
 | `DUEL` | Boss fights: Sheru's health, coin healing, boss growth |
 | `TOUCH` | Difficulty on phones and tablets; 1 means the same as desktop |
+| `CINEMATICS` | Set to `false` to skip the Gangster Entry and giant mode scenes |
 | `BOSS_INTRO` | Set to `false` to turn off the boss cutscenes |
 | `WAVES.naqliOn` | When Naqli Bhai appears; -1 removes him |
 | `CLIPS` | Song files and their volumes |

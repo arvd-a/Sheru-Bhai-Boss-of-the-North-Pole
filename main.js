@@ -49,6 +49,7 @@ const CONFIG = {
   CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3 },
   ULT: { startCharge: 45, radius: 21, damage: 170, slowmo: 0.22, slowTime: 1.15 },
   BUY: { cost: 15, costStep: 5, startCoins: 30, duration: 32, maxChars: 40 },
+  CINEMATICS: true,           // false = Gangster Entry and giant mode happen instantly
   BOSS_INTRO: true,           // false = bosses walk in without their cutscenes
   CLIPS: {                    // files in ./sounds. A missing file falls back to the built-in synth sound
     entry: { file: 'gangster_entry.mp3', volume: 1 },
@@ -254,7 +255,7 @@ void flex(vec3 pos, vec3 nor) {
   float inner = fArm.x + max(0., sh - o.y) * fArm.w, arm = smoothstep(inner, inner + fArm.y * mix(.45, 1., smoothstep(fArm.z, sh, o.y)), abs(o.x)) * smoothstep(fArm.z - .04, fArm.z + .04, o.y) * (1. - smoothstep(sh, sh + .07, o.y));
 #if RIG == 0
   float lr = smoothstep(-.025, .025, o.x) * 2. - 1., s = sin(ph) * lr, c = cos(ph) * lr;
-  float up = smoothstep(hip - .04, sh, o.y), lift = fBoth > .5 ? abs(act) : max(0., act * side), elbow = mix(fArm.z, sh, fBoth > .5 ? .74 : .62);
+  float up = smoothstep(hip - .04, sh, o.y), lift = fBoth > .5 ? abs(act) : act > 1.001 ? act - 1. : max(0., act * side), elbow = mix(fArm.z, sh, fBoth > .5 ? .74 : .62);
   if (fBoth > 1.5) arm *= side > 0. ? 0. : .3; // Santa: one hand stays on the sack, the other is as big as an elf
   bendX(vec2(knee, 0.), below(knee, .04, o.y) * run * (.12 + 1.05 * max(0., -c)));
   bendX(vec2(hip, 0.), below(hip - .02, .05, o.y) * (1. - arm) * run * s * .68);
@@ -536,7 +537,7 @@ function bindInput() {
     else if (e.code === 'KeyL') { if (input.locked) document.exitPointerLock(); else renderer.domElement.requestPointerLock(); }
     else if (e.code.startsWith('Digit')) choosePower(+e.code.slice(5) - 1);
   });
-  addEventListener('pointerdown', e => { if (cut.on && !game.paused && cut.t > 0.5 && !e.target.closest('button')) endCutscene(); });
+  addEventListener('pointerdown', e => { if (cut.on && cut.boss && !game.paused && cut.t > 0.5 && !e.target.closest('button')) endCutscene(); });
   addEventListener('keyup', e => input.keys.delete(e.code));
   addEventListener('blur', () => { input.keys.clear(); if (game.state === 'play' && $('buy').hidden) setPaused(true); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && game.state === 'play' && $('buy').hidden) setPaused(true); });
@@ -649,6 +650,9 @@ const SFX = {
   thud: t => { tone(110, t, 0.24, 'sine', 0.55, 38); hiss(t, 0.09, 0.2, 380); },
   boom: t => { tone(150, t, 0.6, 'sine', 0.8, 28); hiss(t, 0.5, 0.55, 480, 'lowpass'); },
   ult: t => { tone(55, t, 1.5, 'sawtooth', 0.4, 27); tone(110, t, 1.3, 'square', 0.15, 41); hiss(t, 1.2, 0.7, 300, 'lowpass'); [392, 494, 587, 784].forEach((f, i) => tone(f, t + 0.1 + i * 0.09, 0.8, 'sawtooth', 0.1)); },
+  rise: t => { tone(48, t, 1.5, 'sawtooth', 0.22, 330); tone(96, t, 1.5, 'square', 0.07, 660); hiss(t, 1.5, 0.16, 900, 'highpass'); },
+  grow: t => { tone(70, t, 0.5, 'sawtooth', 0.35, 210); tone(140, t, 0.4, 'sine', 0.7, 30); hiss(t, 0.35, 0.45, 420, 'lowpass'); },
+  shrink: t => { tone(620, t, 0.55, 'triangle', 0.25, 70); hiss(t, 0.5, 0.2, 1400); },
   boss: t => { [98, 92.5, 73.4].forEach((f, i) => { tone(f, t + i * 0.34, 0.7, 'sawtooth', 0.34); tone(f * 1.414, t + i * 0.34, 0.7, 'square', 0.1); }); },
   chaos: t => { [523, 415, 659, 494, 784].forEach((f, i) => tone(f, t + i * 0.07, 0.14, 'square', 0.12)); },
   freeze: t => { [1568, 2093, 2637].forEach((f, i) => tone(f, t + i * 0.04, 0.3, 'sine', 0.09)); },
@@ -812,6 +816,7 @@ function spawnEnemy(type, x, z) {
   e.run = e.lag = e.lagV = e.bow = e.bowV = 0; e.yaw = Math.atan2(-x, -z); aliveCount++;
   return e;
 }
+let crowd = false; // true while Gangster Entry hits everybody at once
 const scoreMult = () => chaos.active.length > 1 ? CONFIG.CHAOS.stackMult : chaos.on.surge ? CONFIG.CHAOS.surgeMult : 1;
 const midY = e => e.y + (e.type === 'santa' ? 3.4 : e.type === 'naqli' ? 2.1 : e.type === 'gift' ? 0.7 : 1.3);
 function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
@@ -821,7 +826,7 @@ function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
   const lift = chaos.on.gravity ? 1.8 : 1;
   e.kx += dirX * knock * resist * lift; e.kz += dirZ * knock * resist * lift;
   if (knock > 9 && resist > 0.1) e.vy = Math.max(e.vy, knock * 0.45 * resist);
-  popup(e.x, midY(e) + 1.1, e.z, NUMBERS[clamp(Math.round(dmg), 1, 999)], color, dmg > 45 ? 34 : 21);
+  if (!crowd || e.def.boss) popup(e.x, midY(e) + 1.1, e.z, NUMBERS[clamp(Math.round(dmg), 1, 999)], color, dmg > 45 ? 34 : 21);
   burst(e.x, midY(e), e.z, dmg > 45 ? 7 : 3, e.type === 'snowman' ? 0xffffff : e.type === 'reindeer' ? 0xe8602a : 0xffd23c, 5, 0.16);
   hero.ult = Math.min(100, hero.ult + dmg * 0.012);
   sfx('hit');
@@ -840,7 +845,7 @@ function killEnemy(e) {
   game.score += gain; hero.ult = Math.min(100, hero.ult + d.ult);
   if (e.type === 'gift') { explodeGift(e, true); return; }
   stats.kills++;
-  popup(e.x, midY(e) + 1.9, e.z, Math.random() < 0.4 ? pick(SOLD) : '+' + gain, '#ffc93c', d.boss ? 56 : 25);
+  if (!crowd || d.boss || Math.random() < 0.45) popup(e.x, midY(e) + 1.9, e.z, Math.random() < 0.4 ? pick(SOLD) : '+' + gain, '#ffc93c', d.boss ? 56 : 25);
   burst(e.x, midY(e), e.z, 12, pick([0x54d67a, 0xffd23c, 0xff4f6a]), 8, 0.24);
   dropCoins(e.x, midY(e), e.z, d.coins);
   sfx('sold');
@@ -932,16 +937,29 @@ function dash() {
 }
 function gangsterEntry() {
   if (game.state !== 'play' || game.paused || cut.on || hero.ult < 100 || game.dying > 0) return;
-  hero.spin = 1; hero.safe = 2; hero.stun = 0; cam.kick = 1;
-  slowmo(CONFIG.ULT.slowmo, CONFIG.ULT.slowTime); shake(0.9);
-  if (audio.clips.entry && !(wave.boss && audio.clips[wave.boss.type])) { playClip('entry', false); sfx('boom'); } else sfx('ult'); // never talks over a boss theme
-  announce('Gangster Entry', 'Bhai has entered the chat');
-  $('bars').classList.add('on');
-  for (let i = 0; i < 3; i++) ring(hero.x, hero.z, CONFIG.ULT.radius * (1 - i * 0.2), i ? 0xffe9a8 : 0xffc21a, 0.6 + i * 0.12, 0.3 + i * 0.7);
-  for (let i = 0; i < 90; i++) burst(hero.x + rand(-9, 9), rand(6, 13), hero.z + rand(-9, 9), 1, i % 3 ? 0x54d67a : 0xffd23c, 4, 0.42, 7);
-  blast(hero.x, hero.z, CONFIG.ULT.radius, CONFIG.ULT.damage * (1 + (wave.n - 1) * 0.1), 24, 0, '#ffc93c');
-  hero.ult = 0; // spent last, so its own kills do not refill it
+  const themed = Boolean(audio.clips.entry) && !(wave.boss && audio.clips[wave.boss.type]); // never talks over a boss theme
+  if (themed) playClip('entry', false);
+  if (!CONFIG.CINEMATICS) { entryBlast(); return; }
+  if (!themed) sfx('rise');
+  startFilm('entry', 'Gangster Entry', pick(ENTRY_LINES));
 }
+const ENTRY_LINES = ['Make way. He is paying.', 'Everybody look expensive', 'Cash only. No survivors.', 'Bhai has entered the chat'];
+function entryBlast() {
+  const before = stats.kills, hp = wave.boss?.hp;
+  hero.y = hero.vy = 0; hero.spin = 0; hero.safe = 2; hero.stun = 0; hero.punch = 1.6; cam.kick = 0.7; ui.flash = 0.9;
+  slowmo(CONFIG.ULT.slowmo, CONFIG.ULT.slowTime); shake(1); sfx(audio.clips.entry?.source ? 'boom' : 'ult'); $('bars').classList.add('on');
+  for (let i = 0; i < 4; i++) ring(hero.x, hero.z, CONFIG.ULT.radius * (1.1 - i * 0.2), i % 2 ? 0xffe9a8 : 0xffc21a, 0.55 + i * 0.14, 0.25 + i * 0.6);
+  for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; lightning(hero.x, 1, hero.z, hero.x + Math.sin(a) * 11, 0.4, hero.z + Math.cos(a) * 11); }
+  burst(hero.x, 0.5, hero.z, 50, 0xffffff, 17, 0.4); burst(hero.x, 1, hero.z, 50, 0xffd23c, 20, 0.34);
+  if (storm.on) storm.out = 0;
+  crowd = true; blast(hero.x, hero.z, CONFIG.ULT.radius, CONFIG.ULT.damage * (1 + (wave.n - 1) * 0.1), 26, 0, '#ffc93c'); crowd = false;
+  hero.ult = 0; // spent last, so its own kills do not refill it
+  const sold = stats.kills - before;
+  if (wave.boss) announce('Paid in full', `${BOSS_CARDS[wave.boss.type].name} felt ${Math.round(hp - wave.boss.hp)} of that`); else if (sold) announce('Paid in full', sold === 1 ? 'One deal closed' : sold + ' deals closed'); else announce('Paid in full', 'Everybody saw that');
+}
+
+/* ---- Cash tornado: real banknotes that circle Sheru, then blow outwards ---- */
+const storm = { on: false, t: 0, out: -1, x: 0, z: 0 };
 
 /* ---- Projectiles ---- */
 function fireShot(x, y, z, target, dmg, spread, kind) {
@@ -1060,17 +1078,72 @@ const BOSS_CARDS = {
 const CUTS = { boots: 0, face: 1.7, slam: 3.2, hero: 5.2, end: 6.7 }; // start of each shot, in seconds
 const WALK_FROM = 43, WALK_TO = 35, LAND_AT = 29;
 const SHERU_LINES = ['How much for the beard?', 'Wrap him. I will take two.', 'Nice sack. Is it for sale?', 'Bhai does not do refunds.', 'Ho ho... how much?'];
-const cut = { on: false, t: 0, boss: null, angle: 0, landed: false, shot: '', dx: 0, dz: 0, roll: 0 };
+const cut = { on: false, t: 0, boss: null, angle: 0, landed: false, shot: '', kind: '', step: 0, name: '', text: '', dx: 0, dz: 0, roll: 0 };
 function startCutscene(boss, angle) {
-  Object.assign(cut, { on: true, t: 0, boss, angle, landed: false, shot: '' });
+  Object.assign(cut, { on: true, kind: boss.type, t: 0, boss, angle, landed: false, shot: '' });
   document.body.classList.add('cut'); $('bossCard').className = boss.type; $('bossCard').children[0].textContent = BOSS_CARDS[boss.type].name; $('bossCard').children[1].textContent = BOSS_CARDS[boss.type].text; $('bars').classList.add('on'); $('hurt').style.opacity = ui.hurt = 0; $('banner').classList.remove('slam');
   // Sheru's close-up: look at him from Santa's side, unless that would put the camera inside the tree.
   let dx = Math.sin(angle) * LAND_AT - hero.x, dz = Math.cos(angle) * LAND_AT - hero.z, l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
   if (Math.hypot(hero.x + dx * 4, hero.z + dz * 4) < 7) { l = Math.hypot(hero.x, hero.z) || 1; dx = hero.x / l; dz = hero.z / l; }
   cut.dx = dx; cut.dz = dz; hero.vx = hero.vz = hero.y = 0;
 }
+// Short scenes for Sheru himself. The world is frozen while they play.
+const ENTRY = { face: 0, rise: 0.62, drop: 1.66, end: 1.82 };
+const GROW = { wake: 0, grow: 0.8, stomp: 2.25, end: 3.35 }, GROW_AT = [0.8, 1.25, 1.7], GROW_TO = [1.35, 1.8, 2.3];
+function startFilm(kind, name, text) {
+  Object.assign(cut, { on: true, kind, t: 0, boss: null, landed: false, shot: '', step: 0, dx: -Math.sin(cam.yaw), dz: -Math.cos(cam.yaw), name, text });
+  document.body.classList.add('cut', 'film'); $('bars').classList.add('on'); $('banner').classList.remove('slam'); $('caption').textContent = '';
+  const card = $('bossCard'); card.className = kind; card.children[0].textContent = name; card.children[1].textContent = text;
+  hero.dash = 0; hero.vx = hero.vz = 0; if (kind === 'entry') Object.assign(storm, { on: true, t: -ENTRY.rise, out: -1, x: hero.x, z: hero.z });
+}
+function poseSheru(lift, act, bow, twist, tremble) {
+  hero.y = lift; hero.yaw = Math.atan2(cut.dx, cut.dz);
+  heroRoot.position.set(hero.x + rand(-tremble, tremble), lift, hero.z + rand(-tremble, tremble)); heroRoot.rotation.set(0, hero.yaw + twist, rand(-tremble, tremble) * 0.6); heroRoot.scale.setScalar(hero.scale);
+  heroPose.a.set(0, 0, act, 0); heroPose.b.set(0, bow, 1.4, 0);
+}
+function updateEntryFilm(dt) {
+  const t = cut.t, E = ENTRY, shot = t < E.rise ? 'face' : t < E.drop ? 'rise' : 'drop';
+  if (t >= E.end) { endCutscene(); return; }
+  if (shot !== cut.shot) { cut.shot = shot; if (shot === 'rise') { $('bossCard').hidden = false; shake(0.5); sfx('grow'); ring(hero.x, hero.z, 9, 0xffc21a, 0.7); burst(hero.x, 0.3, hero.z, 26, 0xffffff, 9, 0.26); } if (shot === 'drop') sfx('dash', 0); }
+  const k = clamp((t - E.rise) / (E.drop - E.rise), 0, 1), up = 3.4 * (1 - (1 - k) ** 3), fall = clamp((t - E.drop) / (E.end - E.drop), 0, 1);
+  if (shot === 'face') poseSheru(0, 0, 0.34 - Math.min(1, t / 0.45) * 0.42, 0, 0); // head down, then a slow look up
+  else poseSheru(up * (1 - fall * fall), shot === 'rise' ? 1.01 + Math.min(1, k * 2.4) : 1.8, shot === 'rise' ? -0.12 : 0.3, 0, 0);
+  if (Math.random() < dt * 70) { const a = rand(TAU), r = rand(1, 4); burst(hero.x + Math.sin(a) * r, 0.2, hero.z + Math.cos(a) * r, 1, 0xffd23c, 1, 0.13, -9); } // gold dust floats up
+}
+function updateGrowFilm(dt) {
+  const t = cut.t, G = GROW, before = t - dt, shot = t < G.grow ? 'wake' : t < G.stomp ? 'grow' : 'stomp';
+  if (t >= G.end) { endCutscene(); return; }
+  if (shot !== cut.shot) { cut.shot = shot; $('caption').textContent = { wake: 'Somebody finished his milk...', grow: '', stomp: '' }[shot]; if (shot === 'wake') sfx('rise'); if (shot === 'stomp') sfx('dash', 0); }
+  for (const beat of [0.12, 0.42, 0.62]) if (before < beat && t >= beat) { shake(0.35); sfx('thud', 0); ring(hero.x, hero.z, 4, 0xffe9a8, 0.35); }
+  if (cut.step < 3 && t >= GROW_AT[cut.step]) { // each surge is bigger and louder
+    cut.step++; shake(0.45 + cut.step * 0.17); sfx('grow', 0); ui.flash = 0.25 + cut.step * 0.1;
+    ring(hero.x, hero.z, 5 + cut.step * 3, 0xffc21a, 0.6); burst(hero.x, 0.4, hero.z, 24 + cut.step * 10, 0xffffff, 9 + cut.step * 3, 0.34);
+    for (let i = 0; i < 6; i++) { const a = rand(TAU), r = 4 + cut.step * 1.6; lightning(hero.x + Math.sin(a) * r, 0.2, hero.z + Math.cos(a) * r, hero.x, GROW_TO[cut.step - 1] * 1.8, hero.z); }
+  }
+  const since = cut.step ? t - GROW_AT[cut.step - 1] : 0, from = cut.step > 1 ? GROW_TO[cut.step - 2] : 1, to = cut.step ? GROW_TO[cut.step - 1] : 1, p = Math.min(1, since / 0.34);
+  hero.scale = from + (to - from) * (1 + 2.2 * (p - 1) ** 3 + 1.2 * (p - 1) ** 2); // overshoots, then settles
+  const hop = clamp((t - G.stomp) / 0.42, 0, 1), air = shot === 'stomp' ? Math.sin(hop * Math.PI) * 3.4 : 0;
+  if (shot === 'stomp' && hop >= 1 && !cut.landed) { cut.landed = true; giantStomp(); $('bossCard').hidden = false; }
+  if (shot === 'wake') poseSheru(0, 0, 0.3 - Math.sin(t * 9) * 0.05, 0, 0.02 + t * 0.05);
+  else if (shot === 'grow') poseSheru(0, 1 + Math.min(1, (t - G.grow) * 2) * 0.75, -0.2 + (1 - p) * 0.35, 0, (1 - p) * 0.12);
+  else poseSheru(air, cut.landed ? 1.002 + Math.max(0, 1 - (t - G.stomp - 0.42) * 2.4) : 2, cut.landed ? 0.22 * Math.exp(-(t - G.stomp - 0.42) * 4) : -0.15, 0, 0);
+}
+function giantStomp() {
+  shake(1); sfx('boom', 0); ui.flash = 0.55;
+  ring(hero.x, hero.z, 15, 0xffc21a, 0.8); ring(hero.x, hero.z, 10, 0xffffff, 0.55); burst(hero.x, 0.4, hero.z, 70, 0xffffff, 18, 0.46);
+  blast(hero.x, hero.z, 13, 32 * mods.damage, 22);
+}
 function endCutscene(fight = true) {
   if (!cut.on) return;
+  if (!cut.boss) {
+    const { kind, landed } = cut; cut.on = false; document.body.classList.remove('cut', 'film'); $('bossCard').hidden = true; $('caption').textContent = ''; $('bars').classList.remove('on');
+    hero.y = hero.vy = 0; hero.yaw = Math.atan2(-cut.dx, -cut.dz); hero.hips = 0; clock.last = performance.now();
+    if (!fight) { storm.on = false; return; }
+    if (kind === 'entry') { entryBlast(); return; }
+    hero.scale = GROW_TO[2]; hero.safe = Math.max(hero.safe, 1); if (!landed) giantStomp();
+    if (chaos.active.length > 1) announceChaos();
+    return;
+  }
   cut.on = false; const e = cut.boss;
   if (e.active) { e.x = Math.sin(cut.angle) * LAND_AT; e.z = Math.cos(cut.angle) * LAND_AT; e.y = e.vy = e.lunge = e.bow = e.lag = 0; e.timer = 2; }
   document.body.classList.remove('cut'); $('bars').classList.remove('on'); $('bossCard').hidden = true; $('caption').textContent = '';
@@ -1103,6 +1176,7 @@ function updateFaceoff(dt) {
   if (flick > 0.5 && Math.random() < dt * 40) burst(hero.x + cut.dz * 1.1, 3, hero.z - cut.dx * 1.1, 1, 0x54d67a, 2.5, 0.13, 6);
 }
 function updateCutscene(dt) {
+  if (!cut.boss) { cut.t += dt; if (cut.kind === 'entry') updateEntryFilm(dt); else updateGrowFilm(dt); return; }
   if (cut.boss.type === 'naqli') { cut.t += dt; game.time += dt; updateFaceoff(dt); return; }
   const e = cut.boss, before = Math.floor(e.phase / Math.PI); cut.t += dt; game.time += dt;
   const t = cut.t, shot = t < CUTS.face ? 'boots' : t < CUTS.slam ? 'face' : t < CUTS.hero ? 'slam' : 'hero';
@@ -1133,11 +1207,23 @@ function updateCutscene(dt) {
   if (flick > 0.5 && Math.random() < dt * 40) burst(hero.x + cut.dz * 1.1, 3, hero.z - cut.dx * 1.1, 1, 0x54d67a, 2.5, 0.13, 6);
 }
 function cutsceneCamera(rdt) {
-  const e = cut.boss, t = cut.t, inX = -Math.sin(cut.angle), inZ = -Math.cos(cut.angle), sideX = inZ, sideZ = -inX;
+  const e = cut.boss || hero, t = cut.t, inX = -Math.sin(cut.angle), inZ = -Math.cos(cut.angle), sideX = inZ, sideZ = -inX;
   const set = (ahead, side, y, lookY, fov, roll) => { cam.pos.set(e.x + inX * ahead + sideX * side, y, e.z + inZ * ahead + sideZ * side); cam.look.set(e.x, lookY, e.z); view(fov, roll); };
   const view = (fov, roll) => { camera.fov = camera.aspect < 1 ? Math.min(85, fov * 1.45) : fov; camera.updateProjectionMatrix(); cut.roll = roll; };
   const F = FACEOFF, H = CONFIG.MODELS.naqli.height, closeUp = k => { const d = (4.1 - k * 0.8) * hero.scale, h = hero.scale; cam.pos.set(hero.x + cut.dx * d - cut.dz * 1.3, 2 * h, hero.z + cut.dz * d + cut.dx * 1.3); cam.look.set(hero.x, 2.3 * h, hero.z); view(42, 0.03); };
-  if (cut.shot === 'walk') { const k = t / F.chin; set(10 - k * 3, 1.6 - k, 0.5 + k * 0.4, 1.3 + k * 1.1, 36, 0.03); }
+  // Sheru's own scenes stay on the side the player was already watching from, so nobody loses their bearings.
+  const orbit = (turn, dist, y, lookY, fov, roll, snap) => { const c = Math.cos(turn), n = Math.sin(turn), ox = cut.dx * c + cut.dz * n, oz = cut.dz * c - cut.dx * n; _v.set(hero.x + ox * dist, y, hero.z + oz * dist); cam.pos.lerp(_v, 1 - Math.exp(-snap * rdt)); _v.set(hero.x, lookY, hero.z); cam.look.lerp(_v, 1 - Math.exp(-snap * rdt)); view(fov, roll); };
+  const size = hero.scale;
+  if (cut.kind === 'entry') {
+    const k = clamp((t - ENTRY.rise) / (ENTRY.drop - ENTRY.rise), 0, 1);
+    if (cut.shot === 'face') orbit(0.35 - t * 0.25, (3.9 - t * 0.9) * size, 1.9 * size, 2.5 * size, 38, -0.06, 17);
+    else if (cut.shot === 'rise') orbit(0.35 + k * k * (3 - 2 * k) * (TAU - 0.2), (5.6 + k * 1.6) * size, 0.8 + k * 1.6, hero.y + 1.7 * size, 56, 0.08 * Math.sin(k * Math.PI), 34);
+    else orbit(0, 11 * size, 3.2, 1.6, 66, 0, 26);
+  } else if (cut.kind === 'giant') {
+    if (cut.shot === 'wake') orbit(-0.3 + t * 0.2, 3.9 - t * 1.2, 2.1, 2.5, 38, 0.05, 15);
+    else if (cut.shot === 'grow') orbit(-0.15 + (t - GROW.grow) * 0.28, 4 + size * 1.7, 0.35, size * 1.75, 60, -0.06, 13); // from the floor, looking up
+    else orbit(0.25 - (t - GROW.stomp) * 0.18, 15 - (t - GROW.stomp) * 1.5, 1.5, 3.6 + hero.y * 0.4, 52, 0, 16);
+  } else if (cut.shot === 'walk') { const k = t / F.chin; set(10 - k * 3, 1.6 - k, 0.5 + k * 0.4, 1.3 + k * 1.1, 36, 0.03); }
   else if (cut.shot === 'chin') { const k = (t - F.chin) / (F.card - F.chin); set(3.5 - k * 0.7, -1.2 + k * 1.9, H * 0.68, H * 0.87, 38, -0.08 + k * 0.1); }
   else if (cut.shot === 'card') { const k = (t - F.card) / (F.stand - F.card); set(9 + k * 1.5, 1.5 - k * 1.5, 1, H * 0.62, 46, 0); }
   else if (cut.shot === 'stand') { // side-on two-shot, from whichever side is further from the tree
@@ -1179,11 +1265,16 @@ function updateChaos(dt) {
 function startChaos(ids) {
   chaos.active = ids; chaos.last = ids; chaos.left = CONFIG.CHAOS.duration;
   for (const id of ids) chaos.on[id] = true;
-  const E = CHAOS_EVENTS;
-  if (ids.length > 1) announce('Chaos mode ×3', E[ids[0]].name + ' + ' + E[ids[1]].name); else announce(E[ids[0]].name, E[ids[0]].text);
-  shake(0.4); sfx('chaos');
+  sfx('chaos');
+  if (chaos.on.giant && CONFIG.CINEMATICS && !cut.on) startFilm('giant', 'Giant Bhai', 'Now visible from space'); else { announceChaos(); shake(0.4); }
 }
-function endChaos() { chaos.active = []; for (const id of CHAOS_IDS) chaos.on[id] = false; }
+function announceChaos() {
+  const E = CHAOS_EVENTS, ids = chaos.active;
+  if (ids.length > 1) announce('Chaos mode ×3', E[ids[0]].name + ' + ' + E[ids[1]].name); else announce(E[ids[0]].name, E[ids[0]].text);
+}
+function endChaos() {
+  if (chaos.on.giant && game.state === 'play') { sfx('shrink'); burst(hero.x, 3, hero.z, 36, 0xfff0c4, 8, 0.4, 4); } // pffft
+  chaos.active = []; for (const id of CHAOS_IDS) chaos.on[id] = false; }
 
 /* ============================================================ BUY-ORDER */
 const BANK = [ // emoji, label, damage, behavior, cooldown, quip
@@ -1600,6 +1691,7 @@ function updateEffects(dt) {
   for (const b of bolts) b.life -= dt;
   for (const r of rings) { if (r.life <= 0) continue; r.life -= dt; const t = 1 - Math.max(0, r.life) / r.max, k = 1 - (1 - t) ** 3; r.mesh.scale.set(r.radius * k + 0.01, 1, r.radius * k + 0.01); r.mesh.material.opacity = (1 - t * t) * 0.75; if (r.life <= 0) r.mesh.visible = false; }
   tree.shake = Math.max(0, tree.shake - dt * 2.2); tree.sqz = damp(tree.sqz, 0, 9, dt);
+  if (storm.on) { storm.t += dt; if (storm.out >= 0 && (storm.out += dt) > 1.5) storm.on = false; }
   let landed = false;
   for (let i = 0; i < ornaments.length; i++) {
     const o = ornaments[i]; if (o.t >= 1.35 && !o.dirty) continue;
@@ -1642,8 +1734,9 @@ const mood = { dark: 0, disco: 0, surge: 0, slip: 0 };
 function updateMood(rdt) {
   const on = chaos.on, live = game.state === 'play';
   for (const [k, v] of [['dark', on.blackout], ['disco', on.disco], ['surge', on.surge], ['slip', on.slippery]]) mood[k] = damp(mood[k], live && v ? 1 : 0, 5, rdt);
-  if (cut.on) { const calm = cut.shot === 'hero' || cut.shot === 'reply'; mood.dark = calm ? 0.4 : cut.shot === 'stand' ? 0.55 : 0.8; mood.surge = calm ? 0.2 : cut.shot === 'stand' ? 0.6 : 0.9; }
-  const star = cut.on && cut.shot !== 'hero' && cut.shot !== 'reply' ? cut.boss : hero; // who gets the spotlight
+  if (cut.on && !cut.boss) { mood.dark = 0.8; mood.surge = cut.kind === 'giant' ? 0.55 : 0; }
+  else if (cut.on) { const calm = cut.shot === 'hero' || cut.shot === 'reply'; mood.dark = calm ? 0.4 : cut.shot === 'stand' ? 0.55 : 0.8; mood.surge = calm ? 0.2 : cut.shot === 'stand' ? 0.6 : 0.9; }
+  const star = cut.boss && cut.on && cut.shot !== 'hero' && cut.shot !== 'reply' ? cut.boss : hero; // who gets the spotlight
   const d = 1 - mood.dark * 0.93, t = game.real;
   scene.background.copy(SKY.night).lerp(SKY.surge, mood.surge * (0.6 + Math.sin(t * 8) * 0.3)).lerp(SKY.dark, mood.dark);
   if (mood.disco > 0.02) scene.background.lerp(_c.setHSL(t * 0.35 % 1, 0.8, 0.22), mood.disco);
@@ -1652,7 +1745,7 @@ function updateMood(rdt) {
   hemi.color.set(0xa9c4ff); sun.color.set(0xffd9a0);
   if (mood.disco > 0.02) { hemi.color.lerp(_c.setHSL(t * 0.6 % 1, 1, 0.6), mood.disco); sun.color.lerp(_c.setHSL((t * 0.6 + 0.4) % 1, 1, 0.6), mood.disco); }
   if (mood.surge > 0.02) sun.color.lerp(_c.set(0xff5a4a), mood.surge * 0.7);
-  spot.intensity = mood.dark * 75; spot.position.set(star.x * (cut.on ? 0.8 : 1), 19, star.z * (cut.on ? 0.8 : 1) - 1); spot.target.position.set(star.x, 0, star.z); spot.angle = 0.52;
+  spot.intensity = mood.dark * 75; spot.position.set(star.x * (cut.on && cut.boss ? 0.8 : 1), 19, star.z * (cut.on && cut.boss ? 0.8 : 1) - 1); spot.target.position.set(star.x, 0, star.z); spot.angle = 0.52;
   groundMaterial.color.setRGB(0.5 - mood.slip * 0.25, 0.54 - mood.slip * 0.08, 0.68); groundMaterial.roughness = 0.9 - mood.slip * 0.78;
   windowMaterial.color.setScalar((0.85 + Math.sin(t * 1.7) * 0.12) * (1 - mood.dark * 0.85));
   const fast = chaos.active.length ? 9 : 2.6;
@@ -1661,13 +1754,15 @@ function updateMood(rdt) {
   snowMaterial.uniforms.t.value = t * (on.gravity ? 0.25 : 1); snowMaterial.uniforms.center.value.set(cam.look.x, 0, cam.look.z);
   // Fade the tree when it stands between the camera and the hero.
   const dx = hero.x - camera.position.x, dz = hero.z - camera.position.z, l2 = dx * dx + dz * dz || 1, u = clamp(-(camera.position.x * dx + camera.position.z * dz) / l2, 0, 1);
-  const blocked = live && !cut.on && u > 0 && u < 0.97 && Math.hypot(camera.position.x + dx * u, camera.position.z + dz * u) < CONFIG.ARENA.treeRadius;
+  const close = cut.on && !cut.boss && Math.hypot(camera.position.x, camera.position.z) < CONFIG.ARENA.treeRadius + 2; // a scene camera swinging past the tree
+  const blocked = close || live && !(cut.on && cut.boss) && u > 0 && u < 0.97 && Math.hypot(camera.position.x + dx * u, camera.position.z + dz * u) < CONFIG.ARENA.treeRadius;
   tree.opacity = damp(tree.opacity, blocked ? 0.28 : 1, 9, rdt);
   for (const m of treeMaterials) m.opacity = tree.opacity;
   ornamentMesh.material.transparent = tree.opacity < 0.98; ornamentMesh.material.opacity = Math.max(0.45, tree.opacity);
   const q = tree.sqz * 0.06, sway = Math.sin(t * 1.3) * 0.012;
   treeRoot.scale.set(1 + q, 1 - q, 1 + q); tree.yaw += angleDelta(tree.yaw, live ? Math.atan2(hero.x, hero.z) : Math.PI) * (1 - Math.exp(-2.5 * rdt)); // the grin follows you
   treeRoot.rotation.set(Math.sin(t * 41) * tree.shake * 0.05, tree.yaw, sway + Math.sin(t * 47) * tree.shake * 0.05);
+  if (ui.flash > 0) { ui.flash = Math.max(0, ui.flash - rdt * 2.6); $('flash').style.opacity = ui.flash; }
   flexTime.value = t;
   treePose.a.set(0, 0, tree.sqz, Math.sin(t * 1.1) * 0.012 + Math.sin(t * 31) * tree.shake * 0.02); treePose.b.set(0, Math.sin(t * 0.8 + 1) * 0.01 + tree.sqz * 0.03, 1, 0);
   starSprite.position.x = treePose.a.w * CONFIG.MODELS.tree.height; starSprite.scale.setScalar(5 + Math.sin(t * 4) * 0.8); starSprite.material.opacity = 0.75 * tree.opacity;
@@ -1679,6 +1774,7 @@ function drawEntities() {
   const dance = chaos.on.disco ? Math.sin(game.time * 9) : 0;
   for (const e of enemies) {
     if (!e.active) continue;
+    if (cut.on && !cut.boss && Math.hypot(e.x - camera.position.x, e.z - camera.position.z) < e.def.radius + 2.6) continue; // the scene camera would fly through them
     const p = e.phase, sin = Math.sin(p), z = e.size; let rx = 0, rz = 0, ry = e.yaw, y = e.y, sx = 1, sy = 1, ox = 0, act = 0, twist = 0;
     if (e.type === 'elf') { rz = sin * 0.07; y += Math.abs(Math.cos(p)) * 0.13 * e.run; rx = 0.08 + e.lunge * 0.25; act = Math.max(e.lunge, e.run * (0.32 + 0.22 * Math.sin(p * 0.5 + e.uid))); }
     else if (e.type === 'snowman') { const melt = e.hp / e.maxHp; sy = 0.5 + 0.5 * melt; sx = 1.32 - 0.32 * melt; rz = sin * 0.04; rx = e.lunge * 0.15; act = e.lunge; }
@@ -1708,6 +1804,11 @@ function drawEntities() {
     if (s.kind) { place(s.x, s.y, s.z, s.spin, yaw, s.spin * 0.6, s.size, s.size, s.size); giftMesh.setMatrixAt(m, _m); giftMesh.setColorAt(m++, _c.set(s.kind === 2 ? 0xff9ad0 : s.spin % 2 < 1 ? 0xe02a3c : 0x2a8cff)); }
     else { place(s.x, s.y, s.z, Math.sin(s.spin) * 0.5, yaw, s.spin * 0.7, s.size, s.size, s.size); cashMesh.setMatrixAt(n++, _m); }
   }
+  if (storm.on && storm.t > 0) for (let i = 0; i < 54 && n < shots.length; i++) {
+    const out = Math.max(0, storm.out), a = i * 2.4 + storm.t * (5 + i % 3), up = (i * 0.37 + storm.t * 0.9) % 1 * 6, r = (1.7 + up * 0.3) * Math.min(1, storm.t / 0.3) + out * (9 + i % 5 * 3), x = storm.x + Math.sin(a) * r, y = Math.max(0.1, up + out * 6 - out * out * 8), z = storm.z + Math.cos(a) * r;
+    const lens = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z), k = 0.8 * (1 - out / 1.5) * clamp((lens - 2.4) / 1.6, 0, 1); // never in front of the lens
+    place(x, y, z, storm.t * 5 + i, a, i + storm.t * 3, k, k, k); cashMesh.setMatrixAt(n++, _m);
+  }
   flushPool(cashMesh, n); flushPool(giftMesh, m);
   n = 0; for (const f of fakes) if (f.life > 0) { place(f.x, f.y, f.z, Math.sin(f.spin) * 0.5, Math.atan2(f.vx, f.vz), f.spin * 0.8, 1, 1, 1); fakeMesh.setMatrixAt(n++, _m); } flushPool(fakeMesh, n);
   n = 0; for (const c of coins) if (c.life > 0 && (c.life > 3 || c.life * 6 % 1 > 0.4)) { place(c.x, c.y, c.z, 0, game.time * 5 + c.x, 0, 1, 1, 1); coinMesh.setMatrixAt(n++, _m); } flushPool(coinMesh, n);
@@ -1717,7 +1818,7 @@ function drawEntities() {
 }
 
 /* ============================================================ UI */
-const ui = { hurt: 0, tick: 0, cache: new Map(), best: 0, w: 1, h: 1 };
+const ui = { hurt: 0, flash: 0, tick: 0, cache: new Map(), best: 0, w: 1, h: 1 };
 const setText = (id, text) => { if (ui.cache.get(id) !== text) { ui.cache.set(id, text); $(id).textContent = text; } };
 const setFill = (el, k) => { el.style.transform = `scaleX(${clamp(k, 0, 1).toFixed(3)})`; };
 function announce(title, text) {
@@ -1790,7 +1891,7 @@ function startGame() {
   initAudio(); for (const name in audio.clips) stopClip(name, 0.1);
   endCutscene(false);
   Object.assign(game, { state: 'play', paused: false, time: 0, slow: 0, hitstop: 0, trauma: 0, score: 0, coins: CONFIG.BUY.startCoins, dying: 0 });
-  Object.assign(hero, { x: 0, y: 0, z: -11, vx: 0, vy: 0, vz: 0, yaw: Math.PI, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, stun: 0, safe: 0, spin: 0, ult: CONFIG.ULT.startCharge });
+  Object.assign(hero, { x: 0, y: 0, z: -11, vx: 0, vy: 0, vz: 0, yaw: Math.PI, scale: 1, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, stun: 0, safe: 0, spin: 0, ult: CONFIG.ULT.startCharge });
   Object.assign(tree, { hp: CONFIG.TREE.hp, maxHp: CONFIG.TREE.hp, shake: 0, sqz: 0 });
   Object.assign(mods, { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 });
   Object.assign(stats, { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null });

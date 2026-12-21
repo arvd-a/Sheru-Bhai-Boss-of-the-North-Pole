@@ -78,7 +78,10 @@ kbd { display: inline-block; min-width: 1.9em; padding: .05em .45em; text-align:
 #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 130px 30px var(--red); }
 
 /* ---------- Boss cutscene ---------- */
-.cut #hud, .cut #touch { display: none; }
+.cut #hud { display: none; }
+.cut #touch { opacity: 0; } /* not display: none, or a thumb already on the stick would get stuck */
+.film #skip { display: none; }
+#flash { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(#fffdf2, #ffd75e); }
 #cutUi { position: fixed; inset: 0; pointer-events: none; display: none; }
 .cut #cutUi { display: block; }
 #caption { position: absolute; left: 6%; right: 6%; bottom: 3.2%; text-align: center; font-size: clamp(16px, 2.1vw, 26px); font-weight: 800; }
@@ -88,6 +91,10 @@ kbd { display: inline-block; min-width: 1.9em; padding: .05em .45em; text-align:
 #bossCard span { display: inline-block; margin-top: 14px; padding: 3px 18px; background: var(--red); font-size: clamp(16px, 2vw, 26px); font-weight: 800; }
 #bossCard.naqli b { color: #14090d; -webkit-text-stroke: 3px var(--gold); paint-order: stroke fill; text-shadow: 0 0 34px #ff2438, 0 10px 0 #5e0a16; animation: none; }
 #bossCard.naqli span { background: #14090d; color: var(--gold); border: 2px solid var(--gold); }
+#bossCard.entry b, #bossCard.giant b { color: var(--gold); text-shadow: 0 5px 0 var(--gold-deep), 0 11px 0 var(--red-deep), 0 0 60px rgba(255,190,40,.7); animation: none; }
+#bossCard.entry, #bossCard.giant { animation-duration: 1.4s; animation-fill-mode: both; animation-name: stamp; }
+#bossCard.entry span, #bossCard.giant span { background: #14090d; color: var(--snow); }
+@keyframes stamp { 0% { opacity: 0; transform: scale(3) rotate(-5deg); } 16% { opacity: 1; transform: scale(.94) rotate(-2deg); } 24%, 100% { opacity: 1; transform: rotate(-2deg); } }
 @keyframes glitch { 0%, 100% { transform: none; } 12% { transform: translate(-9px, 3px) skewX(-8deg); text-shadow: -14px 0 0 #ff2a4f, 12px 0 0 #35e0ff, 0 10px 0 #000; }
   18% { transform: none; } 55% { transform: translate(7px, -2px) skewX(5deg); text-shadow: 10px 0 0 #ff2a4f, -13px 0 0 #35e0ff, 0 10px 0 #000; } 61% { transform: none; } }
 
@@ -173,6 +180,7 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
 <canvas id="game"></canvas>
 <canvas id="overlay"></canvas>
 <div id="hurt"></div>
+<div id="flash"></div>
 <div id="bars"></div>
 
 <div id="hud" hidden>
@@ -259,6 +267,6 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   </div>
 </section>
 
-<script type="module" src="./main.js?v=1.6"></script>
+<script type="module" src="./main.js?v=1.7"></script>
 </body>
 </html>
