@@ -24,7 +24,7 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 
 Normal enemies can't kill Sheru. They only knock him around and make him drop coins.
 
-1. **Run and aim.** Sheru throws cash and gifts on his own. Point the mouse roughly at the enemies you want hit.
+1. **Run and aim.** Sheru throws cash and gifts on his own. Point the crosshair roughly at the enemies you want hit; red brackets mark the one he is aiming at.
 2. **Collect coins.** Sold enemies drop them. Coins pay for Buy Orders.
 3. **Press B early.** You start with 30 coins and the first order costs 15. Type anything and it becomes a weapon for 32 seconds. Each order costs 5 more than the last.
 4. **Press Q when it glows.** Gangster Entry hits everything around you. Time stops while Sheru makes his entrance, so it is safe to use in a tight spot.

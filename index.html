@@ -27,7 +27,8 @@
 html, body { height: 100%; overflow: hidden; background: var(--night); color: var(--snow);
   font: 600 16px/1.35 var(--body); user-select: none; -webkit-user-select: none; touch-action: none; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-#game { cursor: crosshair; }
+#game { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cg stroke='%23140f2e' stroke-width='9'%3E%3Ccircle cx='32' cy='32' r='17'/%3E%3Cpath d='M32 3V19M32 45V61M3 32H19M45 32H61'/%3E%3C/g%3E%3Cg stroke='%23fff' stroke-width='6'%3E%3Ccircle cx='32' cy='32' r='17'/%3E%3Cpath d='M32 3V19M32 45V61M3 32H19M45 32H61'/%3E%3C/g%3E%3Cg stroke='%23ff2d55' stroke-width='3.6'%3E%3Ccircle cx='32' cy='32' r='17'/%3E%3Cpath d='M32 3V19M32 45V61M3 32H19M45 32H61'/%3E%3C/g%3E%3C/g%3E%3Ccircle cx='32' cy='32' r='4.5' fill='%23140f2e'/%3E%3Ccircle cx='32' cy='32' r='3' fill='%23fff'/%3E%3C/svg%3E") 32 32, crosshair; }
+.cut #game { cursor: none; }
 #overlay { pointer-events: none; }
 button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
@@ -271,6 +272,6 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   </div>
 </section>
 
-<script type="module" src="./main.js?v=1.9"></script>
+<script type="module" src="./main.js?v=2.0"></script>
 </body>
 </html>

@@ -694,7 +694,7 @@ function toggleMute() {
 /* ============================================================ ENTITIES */
 const game = { state: 'title', paused: false, time: 0, real: 0, slow: 0, slowScale: 1, hitstop: 0, trauma: 0, score: 0, coins: 0, dying: 0 };
 const cam = { yaw: 0, pos: new THREE.Vector3(0, 6, -20), look: new THREE.Vector3(), kick: 0, dist: 1 };
-const hero = { x: 0, y: 0, z: -10, vx: 0, vy: 0, vz: 0, yaw: Math.PI, scale: 1, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, dashX: 0, dashZ: 1, stun: 0, safe: 0, step: 0, spin: 0, stomp: 0, ult: 0, side: 1, thrown: 9, run: 0, hips: 0, hp: 100, lag: 0, lagV: 0, bow: 0, bowV: 0 };
+const hero = { x: 0, y: 0, z: -10, vx: 0, vy: 0, vz: 0, yaw: Math.PI, scale: 1, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, dashX: 0, dashZ: 1, stun: 0, safe: 0, step: 0, spin: 0, stomp: 0, ult: 0, side: 1, pointing: false, thrown: 9, run: 0, hips: 0, hp: 100, lag: 0, lagV: 0, bow: 0, bowV: 0 };
 const tree = { hp: 1, maxHp: 1, shake: 0, sqz: 0, opacity: 1, yaw: Math.PI };
 const mods = { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 };
 const stats = { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null };
@@ -982,7 +982,8 @@ function aimTarget() {
     const dx = e.x - hero.x, dz = e.z - hero.z, d = Math.hypot(dx, dz), dot = (dx * hero.aimX + dz * hero.aimZ) / (d || 1);
     if (d > range || (!input.touch && dot < cone && d > CONFIG.GUN.closeRange)) continue;
     // Thumbs only steer: on touch Sheru picks the target himself, favouring whoever is close to him or to the tree.
-    const score = input.touch ? d + Math.min(d, Math.hypot(e.x, e.z)) * 0.6 : d * (1.6 - dot * 0.6); if (score < bestScore) { bestScore = score; best = e; }
+    const score = input.touch ? d + Math.min(d, Math.hypot(e.x, e.z)) * 0.6 : hero.pointing ? d + (1 - dot) * 20 - (Math.hypot(e.x - aimPoint.x, e.z - aimPoint.z) < e.def.radius + 1.8 ? 12 : 0) // whoever is under the crosshair comes first
+      : d * (1.6 - dot * 0.6); if (score < bestScore) { bestScore = score; best = e; }
   }
   return best;
 }
@@ -1485,12 +1486,13 @@ function updateHero(dt) {
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), idleMouse = input.touch || game.time - input.lastMouse > 4;
   // Aim: mouse-look uses the camera direction, the free cursor uses the point under it, keyboard-only uses the move direction, and touch aims by itself.
   const auto = input.touch ? aimTarget() : null;
+  hero.pointing = false;
   if (auto) { hero.aimX = auto.x - hero.x; hero.aimZ = auto.z - hero.z; }
   else if (input.locked || !input.hover || idleMouse) {
     if (!input.locked && (steer.x || steer.y)) { hero.aimX = s * steer.y - c * steer.x; hero.aimZ = c * steer.y + s * steer.x; } else { hero.aimX = s; hero.aimZ = c; }
   } else {
     ray.setFromCamera(ndc.set(input.mx, input.my), camera);
-    if (ray.ray.intersectPlane(aimPlane, aimPoint)) { hero.aimX = aimPoint.x - hero.x; hero.aimZ = aimPoint.z - hero.z; } else { hero.aimX = ray.ray.direction.x; hero.aimZ = ray.ray.direction.z; }
+    if (ray.ray.intersectPlane(aimPlane, aimPoint)) { hero.pointing = true; hero.aimX = aimPoint.x - hero.x; hero.aimZ = aimPoint.z - hero.z; } else { hero.aimX = ray.ray.direction.x; hero.aimZ = ray.ray.direction.z; }
   }
   const al = Math.hypot(hero.aimX, hero.aimZ) || 1; hero.aimX /= al; hero.aimZ /= al;
   // The camera orbits the tree, so the thing you defend stays in view. In a duel it locks on to the boss. Pushing the cursor to a screen edge peeks that way.
@@ -1888,6 +1890,27 @@ function updateHud(rdt) {
   const w = weapon.item; $('buySlot').classList.toggle('ready', !w && game.coins >= orderCost());
   setText('buyName', w ? w.emoji + ' ' + w.label : 'Buy Order'); setText('buyInfo', w ? `${w.behavior.replace('_', ' ')}, ${w.damage} dmg, ${w === weapon.duel ? 'boss fight' : Math.ceil(weapon.left) + 's'}` : game.coins >= orderCost() ? 'Type a weapon' : `Needs ${orderCost()} coins`); setFill(fills.buy, w === weapon.duel && w ? 1 : w ? weapon.left / CONFIG.BUY.duration : game.coins / orderCost());
 }
+// Corner brackets around the enemy Sheru will hit next, plus a crosshair for mouse-look, where the real cursor is hidden.
+const marker = { uid: 0, at: 0 };
+function drawTargetMarker(g, W, H) {
+  const e = aimTarget(), screen = (x, y, z) => { _v.set(x, y, z).project(camera); return _v.z < 1; };
+  if (e && wave.phase === 'fight') {
+    if (marker.uid !== e.uid) { marker.uid = e.uid; marker.at = game.real; }
+    const tall = CONFIG.MODELS[e.type] ? CONFIG.MODELS[e.type].height * e.size : 1.4;
+    if (screen(e.x, e.y + tall * 0.5, e.z)) {
+      const x = (_v.x + 1) / 2 * W, y = (1 - _v.y) / 2 * H; screen(e.x, e.y + tall, e.z);
+      const half = clamp(Math.abs((1 - _v.y) / 2 * H - y) * (e.def.boss ? 0.95 : 1.15), 16, H * 0.24), snap = 1 + Math.max(0, 0.16 - (game.real - marker.at)) * 5, r = half * snap, c = Math.max(7, r * 0.42);
+      g.beginPath(); for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { g.moveTo(x + sx * r, y + sy * (r - c)); g.lineTo(x + sx * r, y + sy * r); g.lineTo(x + sx * (r - c), y + sy * r); }
+      g.lineCap = 'round'; g.globalAlpha = 0.95; g.lineWidth = 7; g.strokeStyle = '#140f2e'; g.stroke(); g.lineWidth = 3.5; g.strokeStyle = '#ff2d55'; g.stroke();
+    }
+  }
+  if (input.locked && screen(hero.x + hero.aimX * 11, 1.2, hero.z + hero.aimZ * 11)) {
+    const x = (_v.x + 1) / 2 * W, y = (1 - _v.y) / 2 * H;
+    g.globalAlpha = 1; g.beginPath(); g.arc(x, y, 17, 0, TAU); for (const [sx, sy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) { g.moveTo(x + sx * 12, y + sy * 12); g.lineTo(x + sx * 27, y + sy * 27); }
+    g.lineWidth = 8; g.strokeStyle = '#140f2e'; g.stroke(); g.lineWidth = 4; g.strokeStyle = '#ff2d55'; g.stroke(); g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 3.5, 0, TAU); g.fill();
+  }
+  g.globalAlpha = 1;
+}
 function drawOverlay(rdt) {
   const g = ctx2d, W = ui.w, H = ui.h; g.clearRect(0, 0, W, H);
   if (game.state !== 'play' || cut.on) return;
@@ -1898,6 +1921,7 @@ function drawOverlay(rdt) {
     const pop = p.life > 0.7 ? 1 + (p.life - 0.7) * 4 : 1; g.globalAlpha = Math.min(1, p.life * 3.5); g.font = `${Math.round(p.size * pop)}px Bungee, "Arial Black", sans-serif`; g.fillStyle = p.color;
     const x = (_v.x + 1) / 2 * W, y = (1 - _v.y) / 2 * H; g.strokeText(p.text, x, y); g.fillText(p.text, x, y);
   }
+  drawTargetMarker(g, W, H);
   // Radar: up is always where the camera looks.
   const R = input.touch ? 36 : Math.min(62, W * 0.09), cx = input.touch ? R + 18 : W - R - 20, cy = input.touch ? (W < H ? 138 : 98) + R : H - R - 20, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), k = R / 38;
   g.globalAlpha = 0.72; g.fillStyle = '#140f2e'; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill(); g.globalAlpha = 1; g.lineWidth = 2; g.strokeStyle = '#fff8ec'; g.stroke();
