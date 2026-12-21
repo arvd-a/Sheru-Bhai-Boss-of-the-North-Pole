@@ -81,6 +81,10 @@ python -m http.server 8000
 
 Then open http://localhost:8000.
 
+### Releasing an update
+
+Raise the number in `main.js?v=...` near the bottom of `index.html` every time you publish. The title screen shows it, and players with an older cached copy are switched to the new one.
+
 ## AI Buy Orders (optional)
 
 Without any setup, Buy Orders use a built-in offline generator. To have an LLM invent the weapons, deploy `worker.js` to Cloudflare Workers with a free Gemini API key:

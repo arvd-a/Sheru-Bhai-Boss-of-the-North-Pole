@@ -1820,12 +1820,23 @@ function frame(now) {
   drawOverlay(game.paused ? 0 : rdt);
   renderer.render(scene, camera);
 }
+// The version is the ?v= on the script tag in index.html. Raise it with every release.
+// Hosts like GitHub Pages let browsers reuse old files, so ask for the newest index.html and switch if this copy is behind.
+const VERSION = new URL(import.meta.url).searchParams.get('v') || 'dev';
+async function switchIfOutdated() {
+  try {
+    const page = await (await fetch('./index.html', { cache: 'no-store' })).text(), newest = page.match(/main\.js\?v=([\w.-]+)/)?.[1];
+    if (newest && newest !== VERSION && game.state === 'title' && new URLSearchParams(location.search).get('v') !== newest) location.replace('?v=' + newest);
+  } catch { /* offline or blocked: keep playing this copy */ }
+}
 function boot() {
   buildEnvironment(); buildEntities(); loadAssets(); bindFills(); bindInput(); resize();
   try { ui.best = Number(localStorage.getItem('sheru-best')) || 0; } catch { ui.best = 0; }
   if (ui.best) $('best').textContent = 'Best: ' + ui.best.toLocaleString('en');
   $('buyForm').addEventListener('submit', e => { e.preventDefault(); submitOrder($('buyText').value, true); });
   $('surprise').onclick = () => submitOrder(pick(BANK).label, false); $('buyClose').onclick = closeBuy;
+  $('version').textContent = 'Version ' + VERSION;
+  switchIfOutdated();
   requestAnimationFrame(frame);
 }
 boot();
