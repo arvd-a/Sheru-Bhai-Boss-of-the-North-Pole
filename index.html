@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Sheru Bhai: Boss of the North Pole</title>
+<meta name="description" content="A lion in a white suit is buying the North Pole. The North Pole disagrees.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦁</text></svg>">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/bungee@5/latin-400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/baloo-2@5/latin-600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/baloo-2@5/latin-800.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<style>
+:root {
+  --gold: #ffc93c; --gold-deep: #b8720a; --red: #d9263a; --red-deep: #7d0f22;
+  --night: #140f2e; --panel: rgba(20, 15, 46, .82); --snow: #fff8ec; --cash: #54d67a;
+  --sign: 'Bungee', 'Arial Black', Impact, sans-serif;
+  --body: 'Baloo 2', 'Trebuchet MS', system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; background: var(--night); color: var(--snow);
+  font: 600 16px/1.35 var(--body); user-select: none; -webkit-user-select: none; touch-action: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#game { cursor: crosshair; }
+#overlay { pointer-events: none; }
+button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+kbd { display: inline-block; min-width: 1.9em; padding: .05em .45em; text-align: center; font: 800 .88em var(--body);
+  color: var(--night); background: var(--snow); border-radius: 6px; box-shadow: 0 3px 0 #b9ad98; }
+
+/* ---------- HUD ---------- */
+#hud { position: fixed; inset: 0; pointer-events: none; padding: 16px 18px; }
+#hud button { pointer-events: auto; }
+.num { font-family: var(--sign); font-variant-numeric: tabular-nums; }
+#treeBox { position: absolute; top: 16px; left: 18px; width: min(300px, 29vw); }
+#treeBox .row { display: flex; justify-content: space-between; align-items: baseline; text-shadow: 0 2px 4px #000; }
+.bar { height: 20px; border-radius: 6px; background: rgba(0,0,0,.6); border: 3px solid var(--snow); overflow: hidden; }
+.bar > i { display: block; height: 100%; width: 100%; transform-origin: 0 50%; background: var(--cash); transition: transform .15s; }
+.bar.low > i { background: var(--red); }
+#ornLine { font-size: 14px; text-shadow: 0 2px 4px #000; margin-top: 4px; }
+#center { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); text-align: center; width: min(440px, 38vw); }
+#wave { font: clamp(15px, 2vw, 22px) var(--sign); text-shadow: 0 3px 0 #000; }
+#chaosTag { display: inline-block; margin-top: 4px; padding: 3px 12px; border-radius: 6px; background: var(--red); font-weight: 800; }
+#chaosTag i { display: block; height: 3px; background: var(--gold); transform-origin: 0 50%; }
+#bossBox { margin-top: 8px; }
+#bossBox .bar { height: 14px; border-color: #ff5ad8; }
+#bossBox .bar > i { background: #d42bd0; }
+#money { position: absolute; top: 16px; right: 74px; text-align: right; text-shadow: 0 2px 4px #000; }
+#score { font-size: 30px; line-height: 1; }
+#mult { color: var(--gold); font-size: 18px; }
+#coins { color: var(--gold); font-size: 18px; }
+#mute { position: absolute; top: 16px; right: 18px; width: 44px; height: 44px; border-radius: 8px; background: var(--panel); font-size: 20px; }
+#dock { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 10px; align-items: stretch; }
+.slot { position: relative; overflow: hidden; min-width: 132px; padding: 8px 12px; border-radius: 8px; background: var(--panel);
+  border: 2px solid rgba(255,248,236,.35); text-align: left; line-height: 1.2; font-weight: 800; }
+.slot small { display: block; font-size: 13px; font-weight: 600; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
+#buyName { display: inline-block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.slot > i { position: absolute; left: 0; bottom: 0; height: 5px; width: 100%; background: var(--gold); transform-origin: 0 50%; }
+.slot.ready { border-color: var(--gold); background: linear-gradient(#8a5200, #4a2600); animation: throb .7s infinite alternate; }
+@keyframes throb { to { box-shadow: 0 0 22px var(--gold); } }
+#banner { position: absolute; top: 21%; left: 0; right: 0; text-align: center; opacity: 0; }
+#banner b { display: block; font: clamp(28px, 5.4vw, 68px)/1 var(--sign); color: var(--gold); text-shadow: 0 5px 0 var(--red-deep), 0 0 30px rgba(0,0,0,.6); }
+#banner span { display: inline-block; margin-top: 10px; padding: 2px 14px; background: rgba(0,0,0,.6); border-radius: 6px; font-size: clamp(15px, 1.7vw, 21px); }
+#banner.slam { animation: slam 2.3s both; }
+@keyframes slam { 0% { opacity: 0; transform: scale(2.2) rotate(-4deg); } 9% { opacity: 1; transform: scale(.95) rotate(-1deg); }
+  14%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-30px); } }
+#bars { position: fixed; inset: 0; pointer-events: none; }
+#bars::before, #bars::after { content: ''; position: absolute; left: 0; right: 0; height: 11%; background: #000; transition: transform .16s; }
+#bars::before { top: 0; transform: translateY(-101%); } #bars::after { bottom: 0; transform: translateY(101%); }
+#bars.on::before, #bars.on::after { transform: none; }
+#hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 130px 30px var(--red); }
+
+/* ---------- Shopping Break ---------- */
+#shop { position: absolute; left: 0; right: 0; bottom: 96px; text-align: center; }
+#shop h2 { font: 26px var(--sign); color: var(--gold); text-shadow: 0 3px 0 var(--red-deep); }
+#cards { display: flex; justify-content: center; gap: 12px; margin-top: 8px; padding: 0 10px; }
+.card { width: 200px; padding: 12px; border-radius: 10px; background: var(--snow); color: var(--night); transition: transform .12s; }
+.card:hover { transform: translateY(-6px); }
+.card .ico { font-size: 34px; line-height: 1.1; }
+.card b { display: block; font-weight: 800; font-size: 18px; line-height: 1.15; }
+.card span { font-size: 15px; line-height: 1.2; display: block; }
+
+/* ---------- Screens ---------- */
+.screen { position: fixed; inset: 0; display: flex; padding: clamp(18px, 4vw, 56px); }
+#title { align-items: center; background: linear-gradient(90deg, rgba(20,15,46,.94), rgba(20,15,46,.74) 45%, transparent 68%); }
+#title .col { max-width: min(620px, 62vw); }
+h1 { font: clamp(48px, 9vw, 122px)/.86 var(--sign); color: var(--gold); text-shadow: 0 4px 0 var(--gold-deep), 0 9px 0 var(--red-deep), 0 16px 34px #000; }
+h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05; color: var(--snow); text-shadow: 0 3px 0 var(--red); }
+.lede { margin: 18px 0 22px; font-size: clamp(17px, 1.6vw, 21px); max-width: 30em; }
+.go { font: 28px var(--sign); padding: 14px 40px 12px; color: var(--night); background: var(--gold); border-radius: 10px; box-shadow: 0 7px 0 var(--gold-deep); transition: transform .08s, box-shadow .08s; }
+.go:hover { filter: brightness(1.08); } .go:active { transform: translateY(6px); box-shadow: 0 1px 0 var(--gold-deep); }
+#best { margin-left: 18px; font-weight: 800; }
+.keys { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 9px 12px; margin-top: 28px; align-items: center; max-width: 580px; font-size: 15px; }
+#over, #paused { align-items: center; justify-content: center; text-align: center; background: rgba(20,15,46,.8); }
+#over .col { max-width: 700px; }
+#over h2, #paused h2 { font: clamp(40px, 8vw, 96px)/1 var(--sign); color: var(--red); text-shadow: 0 5px 0 #000; }
+#paused h2 { color: var(--gold); }
+#finalScore { font-size: clamp(38px, 6vw, 66px); color: var(--gold); line-height: 1.1; }
+#verdict { margin: 14px auto 24px; font-size: clamp(17px, 2vw, 22px); max-width: 32em; overflow-wrap: anywhere; user-select: text; }
+
+/* ---------- Buy Order ---------- */
+#buy { align-items: center; justify-content: center; background: rgba(10,6,26,.62); }
+#buyForm { width: min(560px, 100%); padding: 22px 24px 24px; background: var(--snow); color: var(--night); border-radius: 12px; border-top: 12px solid var(--red); box-shadow: 0 20px 60px #000; }
+#buyForm h2 { font: 30px/1 var(--sign); color: var(--red); }
+#buyForm p { margin: 6px 0 12px; }
+#buyRow { display: flex; gap: 8px; }
+#buyText { flex: 1; min-width: 0; font: 600 19px var(--body); padding: 10px 12px; border: 3px solid var(--night); border-radius: 8px; background: #fff; color: var(--night); user-select: text; -webkit-user-select: text; }
+#buyForm button { padding: 9px 14px; border-radius: 8px; font-weight: 800; }
+#buyGo { background: var(--red); color: #fff; }
+#chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+#chips button { background: #ffe5a3; font-weight: 600; }
+#chips button:hover { background: var(--gold); }
+#surprise { background: var(--night); color: #fff; }
+#buyClose { background: transparent; }
+#buyForm button:disabled, #buyText:disabled { opacity: .5; cursor: default; }
+
+/* ---------- Touch ---------- */
+#touch { position: fixed; inset: 0; pointer-events: none; }
+#stick { position: absolute; left: 24px; bottom: 28px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,248,236,.14); border: 3px solid rgba(255,248,236,.4); pointer-events: auto; }
+#nub { position: absolute; left: 35px; top: 35px; width: 54px; height: 54px; border-radius: 50%; background: var(--gold); }
+#touch button { position: absolute; width: 78px; height: 78px; border-radius: 50%; background: var(--panel); border: 3px solid var(--gold); font-weight: 800; pointer-events: auto; }
+#tDash { right: 24px; bottom: 34px; } #tUlt { right: 112px; bottom: 34px; } #tBuy { right: 24px; bottom: 124px; }
+.touch #dock { bottom: auto; top: 92px; transform: translateX(-50%) scale(.75); }
+.touch .keys, .touch #dashSlot, .touch #dock kbd, .touch #ornLine { display: none; }
+
+@media (max-width: 760px) {
+  #title .col { max-width: none; }
+  #title { background: linear-gradient(transparent, rgba(20,15,46,.92) 60%); align-items: flex-end; }
+  .keys { grid-template-columns: auto 1fr; margin-top: 16px; gap: 6px 10px; }
+  .slot { min-width: 96px; padding: 6px 8px; } .slot small { max-width: 100px; }
+  .card { width: 31vw; padding: 8px; } .card span { font-size: 13px; }
+  #treeBox .row { font-size: 12px; white-space: nowrap; }
+  #score { font-size: 22px; } #wave { font-size: 16px; }
+}
+@media (max-height: 640px) { .keys { margin-top: 14px; gap: 5px 10px; } .lede { margin: 10px 0 14px; } h1 { font-size: clamp(40px, 13vh, 90px); } }
+@media (prefers-reduced-motion: reduce) { .slot.ready { animation: none; box-shadow: 0 0 16px var(--gold); } }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<canvas id="overlay"></canvas>
+<div id="hurt"></div>
+<div id="bars"></div>
+
+<div id="hud" hidden>
+  <div id="treeBox">
+    <div class="row"><b>Tree HP</b><span class="num" id="hpText"></span></div>
+    <div class="bar" id="hpBar"><i></i></div>
+    <div id="ornLine"></div>
+  </div>
+  <div id="center">
+    <div id="wave"></div>
+    <div id="chaosTag" hidden><span></span><i></i></div>
+    <div id="bossBox" hidden><b>Uncanny Santa</b><div class="bar"><i></i></div></div>
+  </div>
+  <div id="money">
+    <div class="num" id="score">0</div>
+    <div><span class="num" id="coins"></span> <span class="num" id="mult"></span></div>
+  </div>
+  <button id="mute" aria-label="Mute sound">🔊</button>
+  <div id="banner"><b></b><span></span></div>
+  <div id="shop" hidden><h2></h2><div id="cards"></div></div>
+  <div id="dock">
+    <div class="slot" id="dashSlot"><kbd>Shift</kbd> Dash<small>Knocks slop over</small><i></i></div>
+    <button class="slot" id="ultSlot"><kbd>Q</kbd> Gangster Entry<small id="ultText"></small><i></i></button>
+    <button class="slot" id="buySlot"><kbd>B</kbd> <span id="buyName">Buy Order</span><small id="buyInfo"></small><i></i></button>
+  </div>
+</div>
+
+<div id="touch" hidden>
+  <div id="stick"><div id="nub"></div></div>
+  <button id="tDash">Dash</button><button id="tUlt">Entry</button><button id="tBuy">Buy</button>
+</div>
+
+<section id="title" class="screen">
+  <div class="col">
+    <h1>Sheru Bhai<small>Boss of the North Pole</small></h1>
+    <p class="lede">He is buying the entire North Pole. The AI slop that lives there disagrees. Protect the tree, buy every last one of them, and hang them up as ornaments.</p>
+    <button class="go" id="start">Start</button><span id="best"></span>
+    <div class="keys">
+      <span><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></span><span>Move (arrows work too)</span>
+      <span><kbd>Mouse</kbd></span><span>Aim. Throwing is automatic</span>
+      <span><kbd>Shift</kbd> <kbd>Space</kbd></span><span>Dash through enemies</span>
+      <span><kbd>Q</kbd></span><span>Gangster Entry, when charged</span>
+      <span><kbd>B</kbd></span><span>Buy Order: type any weapon</span>
+      <span><kbd>L</kbd></span><span>Toggle mouse-look camera</span>
+      <span><kbd>P</kbd> <kbd>Esc</kbd></span><span>Pause</span>
+      <span><kbd>M</kbd></span><span>Mute</span>
+    </div>
+  </div>
+</section>
+
+<section id="buy" class="screen" hidden>
+  <form id="buyForm" autocomplete="off">
+    <h2>Buy Order</h2>
+    <p id="buyNote"></p>
+    <div id="buyRow">
+      <input id="buyText" maxlength="40" placeholder="a golden RTX 5090" aria-label="What are you buying?">
+      <button id="buyGo" type="submit">Buy it</button>
+    </div>
+    <div id="chips"></div>
+    <button type="button" id="surprise">Surprise me</button>
+    <button type="button" id="buyClose">Back to the fight</button>
+  </form>
+</section>
+
+<section id="paused" class="screen" hidden><div><h2>On a call</h2><p class="lede">Sheru Bhai is negotiating. Press P to come back.</p><button class="go" id="resume">Resume</button></div></section>
+
+<section id="over" class="screen" hidden>
+  <div class="col">
+    <h2>Bankrupt</h2>
+    <div class="num" id="finalScore"></div>
+    <div id="finalBest"></div>
+    <p id="verdict"></p>
+    <button class="go" id="again">Buy again</button>
+    <p style="margin-top:14px">or press <kbd>R</kbd></p>
+  </div>
+</section>
+
+<script type="module" src="./main.js"></script>
+</body>
+</html>

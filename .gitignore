@@ -1,0 +1,5 @@
+# Full-size source art (360 MB, over GitHub's file limit). The game only needs models/.
+/*.glb
+/*.png
+.wrangler/
+node_modules/

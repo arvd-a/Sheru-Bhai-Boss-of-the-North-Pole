@@ -1,0 +1,1519 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* ============================================================ CONFIG */
+const CONFIG = {
+  PROXY_URL: '',              // your Cloudflare Worker URL. Empty = offline Buy Orders only.
+  PROXY_TIMEOUT: 2.5,
+
+  USE_GLB_MODELS: true,       // false = never request ./models, always use the built-in low-poly cast
+  MODEL_SCALE: 1,             // global multiplier on every model
+  FLEX: 1,                    // how far bodies bend, 0 = stiff statues, 1.4 = rubber
+  MODELS: {                   // height = target height in metres, yaw = turn the model so it faces +Z
+    // rig = where the joints are, as fractions of the height: hip, knee, shoulder, neck, then arm start (distance from the centre line), arm blend width, lowest hand, and how far arms slope away from the body
+    sheru:    { file: 'sheru.glb',      height: 3.1,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.46, 0.25, 0.78, 0.82, 0.118, 0.025, 0.29, 0.1] },
+    elf:      { file: 'elf.glb',        height: 2.1,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.40, 0.21, 0.66, 0.72, 0.10, 0.03, 0.28, 0.20] },
+    snowman:  { file: 'snowman.glb',    height: 3.0,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.10, 0.05, 0.56, 0.66, 0.17, 0.04, 0.24, 0.08] },
+    reindeer: { file: 'reindeer.glb',   height: 3.0,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.40, 0.19, 0.55, 0.60, 0.30, 0.05, 0.50] },
+    santa:    { file: 'santa_boss.glb', height: 7.0,  scale: 1, groundOffset: 0, yaw: 0, rig: [0.27, 0.13, 0.68, 0.76, 0.19, 0.08, 0.36, 0.25] },
+    tree:     { file: 'tree.glb',       height: 11.5, scale: 1, groundOffset: 0, yaw: 0 },
+  },
+
+  ARENA: { radius: 27, treeRadius: 3.3, spawnRadius: 35, firstSpawnRadius: 23 },
+  HERO: { speed: 10.5, accel: 13, slipAccel: 1.9, dashSpeed: 34, dashTime: 0.17, dashCooldown: 1.0, dashDamage: 16 },
+  GUN: { interval: 0.32, damage: 13, speed: 30, range: 25, coneDeg: 55, closeRange: 11, maxFireBonus: 1.2 },
+  TREE: { hp: 200, regenPerShop: 25 },
+  ORNAMENT: { hp: 1, fire: 0.004, max: 150 },
+  ENEMIES: {
+    elf:      { hp: 24,  speed: 4.8, dmg: 3,  every: 1.0, radius: 0.8, score: 10,  coins: 1, ult: 3 },
+    snowman:  { hp: 105, speed: 2.0, dmg: 8,  every: 1.6, radius: 1.3, score: 30,  coins: 3, ult: 7 },
+    reindeer: { hp: 52,  speed: 5.0, dmg: 9,  every: 1.5, radius: 1.2, score: 25,  coins: 2, ult: 5, charge: 16 },
+    santa:    { hp: 950, speed: 1.7, dmg: 16, every: 2.0, radius: 2.8, score: 500, coins: 30, ult: 40, summonEvery: 4.5 },
+    gift:     { hp: 14,  speed: 0,   dmg: 10, every: 9,   radius: 0.9, score: 5,   coins: 1, ult: 1, fuse: 2.4, blast: 5 },
+  },
+  MAX_ENEMIES: 60,
+  WAVES: { base: 9, perWave: 5, max: 100, interval: 0.95, intervalStep: 0.07, minInterval: 0.2, hpGrowth: 0.13, hpCompound: 1.06, dmgGrowth: 0.06, speedGrowth: 0.025, bossEvery: 5, shopTime: 10 },
+  CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3 },
+  ULT: { startCharge: 45, radius: 21, damage: 170, slowmo: 0.22, slowTime: 1.15 },
+  BUY: { cost: 15, costStep: 5, startCoins: 30, duration: 32, maxChars: 40 },
+  COINS: { magnet: 4 },
+  CAMERA: { distance: 11, height: 7.8, lookAhead: 5, fov: 62, orbit: 3.2, edgePan: 0.85, mouseLook: 0.0032 },
+  FX: { particles: 420, coins: 130, projectiles: 130, snow: 1400, maxPixelRatio: 2, shake: 1 },
+};
+const BEHAVIORS = ['pierce', 'explode', 'homing', 'boomerang', 'orbit', 'chain_lightning', 'freeze', 'bounce'];
+
+/* ============================================================ HELPERS */
+const $ = id => document.getElementById(id);
+const TAU = Math.PI * 2;
+const rand = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
+const pick = list => list[Math.random() * list.length | 0];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
+const angleDelta = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+const shuffle = list => { for (let i = list.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [list[i], list[j]] = [list[j], list[i]]; } return list; };
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _s = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _e = new THREE.Euler(0, 0, 0, 'YXZ'), _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _c = new THREE.Color();
+
+/* ============================================================ SCENE */
+const renderer = new THREE.WebGLRenderer({ canvas: $('game'), antialias: true, powerPreference: 'high-performance' });
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(CONFIG.CAMERA.fov, 1, 0.3, 260);
+const overlay = $('overlay'), ctx2d = overlay.getContext('2d');
+const SKY = { night: new THREE.Color(0x251d5c), dark: new THREE.Color(0x04030c), surge: new THREE.Color(0x5a1526) };
+scene.background = SKY.night.clone();
+scene.fog = new THREE.Fog(SKY.night.clone(), 34, 105);
+
+const hemi = new THREE.HemisphereLight(0xa9c4ff, 0x6a5a8c, 1.5);
+const sun = new THREE.DirectionalLight(0xffd9a0, 2.5);
+sun.position.set(-16, 28, -20);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, near: 5, far: 80 });
+sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.05;
+const spot = new THREE.SpotLight(0xfff0c4, 0, 34, 0.42, 0.45, 0.6);
+const treeLight = new THREE.PointLight(0xffb347, 60, 26, 1.7);
+treeLight.position.set(0, 5, -6);
+scene.add(hemi, sun, sun.target, spot, spot.target, treeLight);
+
+function makePool(geometry, material, cap) {
+  const mesh = new THREE.InstancedMesh(geometry, material, cap);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  for (let i = 0; i < cap; i++) mesh.setColorAt(i, _c.set(0xffffff));
+  mesh.count = 0;
+  return mesh;
+}
+function flushPool(mesh, count) {
+  mesh.count = count;
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.instanceColor.needsUpdate = true;
+}
+
+/* ============================================================ ASSETS */
+// One coloured primitive. Merged together these make a whole character in a single draw call.
+function prim(geometry, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  const g = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  g.applyMatrix4(_m.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(sx, sy, sz)));
+  const n = g.attributes.position.count, colors = new Float32Array(n * 3);
+  _c.set(color);
+  for (let i = 0; i < n; i++) _c.toArray(colors, i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  g.deleteAttribute('uv');
+  return g;
+}
+const BOX = new THREE.BoxGeometry(1, 1, 1), BALL = new THREE.SphereGeometry(1, 12, 9), CONE = new THREE.ConeGeometry(1, 1, 9),
+  CYL = new THREE.CylinderGeometry(1, 1, 1, 10), RING = new THREE.TorusGeometry(1, 0.16, 6, 18);
+const lowPoly = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+const santaHat = (y, r, h, z = 0) => [
+  prim(RING, 0xffffff, 0, y, z, Math.PI / 2, 0, 0, r, r, r * 1.5), prim(CONE, 0xd9263a, 0, y + h / 2, z, 0, 0, -0.12, r * 0.95, h, r * 0.95),
+  prim(BALL, 0xffffff, h * 0.07, y + h, z, 0, 0, 0, r * 0.28, r * 0.28, r * 0.28)];
+
+const PROCEDURAL = {
+  sheru() {
+    const suit = 0xf6f3ea, fur = 0xe0a04a, mane = 0xb5651d, gold = 0xffc21a, list = [
+      prim(BOX, suit, 0, 1.5, 0, 0, 0, 0, 1.15, 1.1, 0.62), prim(BOX, 0xe2dccd, 0, 1.5, 0.32, 0, 0, 0, 0.34, 1.0, 0.04),
+      prim(BOX, suit, -0.28, 0.55, 0, 0, 0, 0, 0.4, 0.95, 0.46), prim(BOX, suit, 0.28, 0.55, 0, 0, 0, 0, 0.4, 0.95, 0.46),
+      prim(BOX, 0x15131c, -0.28, 0.08, 0.1, 0, 0, 0, 0.42, 0.16, 0.72), prim(BOX, 0x15131c, 0.28, 0.08, 0.1, 0, 0, 0, 0.42, 0.16, 0.72),
+      prim(BOX, suit, -0.78, 1.45, 0, 0, 0, -0.22, 0.34, 1.0, 0.4), prim(BOX, suit, 0.78, 1.45, 0, 0, 0, 0.22, 0.34, 1.0, 0.4),
+      prim(BALL, fur, -0.9, 0.88, 0, 0, 0, 0, 0.19, 0.19, 0.19), prim(BALL, fur, 0.9, 0.88, 0, 0, 0, 0, 0.19, 0.19, 0.19),
+      prim(RING, gold, 0, 1.98, 0.16, 1.15, 0, 0, 0.4, 0.4, 0.5), prim(BALL, gold, 0, 1.68, 0.4, 0, 0, 0, 0.12, 0.12, 0.07),
+      prim(BALL, fur, 0, 2.5, 0.08, 0, 0, 0, 0.44, 0.46, 0.44), prim(BALL, 0xf6dcae, 0, 2.38, 0.42, 0, 0, 0, 0.22, 0.16, 0.18),
+      prim(BALL, 0x2a1512, 0, 2.47, 0.58, 0, 0, 0, 0.08, 0.06, 0.06),
+      prim(BOX, 0x15131c, -0.18, 2.62, 0.47, 0, 0, 0, 0.27, 0.15, 0.08), prim(BOX, 0x15131c, 0.18, 2.62, 0.47, 0, 0, 0, 0.27, 0.15, 0.08)];
+    for (let i = 0; i < 14; i++) { const a = i / 14 * TAU; list.push(prim(CONE, i % 2 ? mane : 0xc9802e, Math.sin(a) * 0.5, 2.48 + Math.cos(a) * 0.5, -0.06, 0, 0, -a, 0.19, 0.55, 0.19)); }
+    return list.concat(santaHat(2.88, 0.38, 0.75));
+  },
+  elf() {
+    const skin = 0xffc79b, list = [
+      prim(CONE, 0x2c9b45, 0, 0.85, 0, 0, 0, 0, 0.42, 0.95, 0.42), prim(BALL, skin, 0, 1.45, 0, 0, 0, 0, 0.33, 0.33, 0.33),
+      prim(CONE, 0xd9263a, 0, 1.98, 0, 0, 0, 0.2, 0.33, 0.8, 0.33), prim(CONE, skin, -0.42, 1.48, 0, 0, 0, 1.4, 0.1, 0.4, 0.07), prim(CONE, skin, 0.42, 1.48, 0, 0, 0, -1.4, 0.1, 0.4, 0.07),
+      prim(BALL, 0xffffff, -0.12, 1.52, 0.27, 0, 0, 0, 0.1, 0.12, 0.08), prim(BALL, 0xffffff, 0.12, 1.52, 0.27, 0, 0, 0, 0.1, 0.12, 0.08),
+      prim(BALL, 0x111111, -0.12, 1.52, 0.35, 0, 0, 0, 0.04, 0.05, 0.03), prim(BALL, 0x111111, 0.1, 1.54, 0.35, 0, 0, 0, 0.04, 0.05, 0.03),
+      prim(BOX, 0xffffff, 0, 1.32, 0.3, 0, 0, 0, 0.24, 0.07, 0.06),
+      prim(CYL, 0xd9263a, -0.16, 0.22, 0, 0, 0, 0, 0.08, 0.44, 0.08), prim(CYL, 0xd9263a, 0.16, 0.22, 0, 0, 0, 0, 0.08, 0.44, 0.08)];
+    for (const s of [-1, 1]) { // six fingers, fanned out with pride
+      list.push(prim(CYL, 0x2c9b45, s * 0.42, 1.08, 0.1, 0, 0, s * 1.1, 0.08, 0.5, 0.08), prim(BALL, skin, s * 0.68, 1.2, 0.12, 0, 0, 0, 0.12, 0.12, 0.07));
+      for (let i = 0; i < 6; i++) { const a = (i - 2.5) * 0.38; list.push(prim(CYL, skin, s * 0.68 + Math.sin(a) * 0.2, 1.2 + Math.cos(a) * 0.2, 0.12, 0, 0, -a, 0.028, 0.24, 0.028)); }
+    }
+    return list;
+  },
+  snowman: () => [
+    prim(CYL, 0x9fd8ff, 0, 0.05, 0, 0, 0, 0, 1.05, 0.08, 1.05), prim(BALL, 0xffffff, 0, 0.7, 0, 0, 0, 0, 0.85, 0.75, 0.85), prim(BALL, 0xf0f6ff, 0, 1.6, 0, 0, 0, 0, 0.62, 0.56, 0.62),
+    prim(BALL, 0xffffff, 0.05, 2.3, 0, 0, 0, 0, 0.46, 0.43, 0.46), prim(CONE, 0xff7a1a, 0.08, 2.2, 0.62, Math.PI / 2 + 0.35, 0, 0, 0.1, 0.55, 0.1),
+    prim(BALL, 0x2a6fd6, -0.14, 2.42, 0.38, 0, 0, 0, 0.13, 0.13, 0.06), prim(BALL, 0x111111, 0.22, 2.36, 0.4, 0, 0, 0, 0.09, 0.12, 0.06),
+    prim(RING, 0xc2263a, 0, 1.98, 0, Math.PI / 2, 0, 0, 0.5, 0.5, 0.9), prim(CYL, 0x1c1a26, 0.05, 2.68, 0, 0, 0, 0.12, 0.6, 0.07, 0.6), prim(CYL, 0x1c1a26, 0.02, 2.98, 0, 0, 0, 0.12, 0.38, 0.6, 0.38),
+    prim(CYL, 0x6b4226, -0.85, 1.75, 0, 0, 0, 1.0, 0.04, 0.85, 0.04), prim(CYL, 0x6b4226, 0.85, 1.75, 0, 0, 0, -1.0, 0.04, 0.85, 0.04)],
+  reindeer() {
+    const pasta = 0xf2c55c, sauce = 0xd13a1e, list = [
+      prim(BALL, pasta, 0, 1.25, -0.1, 0, 0, 0, 0.45, 0.45, 0.8), prim(CYL, pasta, 0, 1.75, 0.5, 0.5, 0, 0, 0.2, 0.75, 0.2),
+      prim(BALL, pasta, 0, 2.15, 0.8, 0, 0, 0, 0.32, 0.3, 0.42), prim(BALL, 0xff1a1a, 0, 2.12, 1.22, 0, 0, 0, 0.14, 0.14, 0.14),
+      prim(BALL, 0xffffff, -0.17, 2.33, 1.02, 0, 0, 0, 0.12, 0.13, 0.1), prim(BALL, 0xffffff, 0.17, 2.33, 1.02, 0, 0, 0, 0.12, 0.13, 0.1),
+      prim(BALL, 0x111111, -0.19, 2.33, 1.11, 0, 0, 0, 0.05, 0.05, 0.03), prim(BALL, 0x111111, 0.15, 2.35, 1.11, 0, 0, 0, 0.05, 0.05, 0.03),
+      prim(RING, 0xb3202e, 0, 1.6, 0.42, 1.1, 0, 0, 0.3, 0.3, 0.6)];
+    for (const [x, z] of [[-0.26, 0.4], [0.26, 0.4], [-0.26, -0.6], [0.26, -0.6]]) list.push(prim(CYL, pasta, x, 0.5, z, 0, 0, 0, 0.1, 1, 0.1), prim(BOX, 0x4a2a1a, x, 0.07, z, 0, 0, 0, 0.24, 0.14, 0.26));
+    for (let i = 0; i < 5; i++) list.push(prim(RING, i % 2 ? sauce : 0xe6ad3c, 0, 1.25, -0.6 + i * 0.26, 0, 0, i, 0.44, 0.44, 0.5));
+    for (const s of [-1, 1]) list.push(prim(RING, pasta, s * 0.42, 2.75, 0.7, 0, 0, 0, 0.26, 0.34, 0.4), prim(RING, pasta, s * 0.78, 3.0, 0.7, 0, 0, 0, 0.22, 0.26, 0.4), prim(BALL, sauce, s * 0.6, 2.86, 0.72, 0, 0, 0, 0.12, 0.12, 0.12));
+    return list;
+  },
+  santa() {
+    const red = 0xb3152a, list = [
+      prim(BALL, red, 0, 1.55, 0, 0, 0, 0, 0.95, 0.95, 0.8), prim(CYL, 0x1c1a26, 0, 1.4, 0, 0, 0, 0, 0.98, 0.2, 0.84), prim(BOX, 0xffc21a, 0, 1.4, 0.84, 0, 0, 0, 0.36, 0.3, 0.08),
+      prim(CYL, 0xffffff, 0, 0.82, 0, 0, 0, 0, 0.88, 0.2, 0.76), prim(BOX, 0x1c1a26, -0.36, 0.2, 0.1, 0, 0, 0, 0.46, 0.4, 0.75), prim(BOX, 0x1c1a26, 0.36, 0.2, 0.1, 0, 0, 0, 0.46, 0.4, 0.75),
+      prim(BALL, 0xffb08a, 0, 2.6, 0.05, 0, 0, 0, 0.48, 0.46, 0.44), prim(CONE, 0xffffff, 0, 2.15, 0.32, Math.PI, 0, 0, 0.5, 0.9, 0.28),
+      prim(BALL, 0xffffff, -0.18, 2.72, 0.42, 0, 0, 0, 0.13, 0.13, 0.08), prim(BALL, 0xffffff, 0.2, 2.7, 0.42, 0, 0, 0, 0.16, 0.16, 0.08), prim(BOX, 0x3a0a10, 0, 2.42, 0.46, 0, 0, 0, 0.56, 0.2, 0.08),
+      prim(CYL, red, -1.0, 1.9, 0.3, 0.9, 0, 0.5, 0.24, 1.0, 0.24), prim(CYL, red, 1.0, 2.0, 0, 0, 0, -0.6, 0.24, 1.0, 0.24), prim(BALL, 0x7d0f22, 1.05, 2.1, -0.6, 0, 0, 0, 0.75, 0.85, 0.65)];
+    for (let i = 0; i < 7; i++) list.push(prim(BOX, 0xfff3c4, -0.24 + i * 0.08, 2.47, 0.51, 0, 0, 0, 0.06, 0.1, 0.04));
+    for (let i = 0; i < 6; i++) list.push(prim(BOX, i % 2 ? 0xd42bd0 : 0x35e0ff, 0.6 + rand(1.1), 2.4 + rand(1.1), -0.6 + rand(0.5), 0, i, 0, 0.24, 0.2, 0.24));
+    return list.concat(santaHat(2.95, 0.44, 0.8));
+  },
+  tree() {
+    const list = [prim(CYL, 0x6b3d1f, 0, 0.5, 0, 0, 0, 0, 0.5, 1.1, 0.5)];
+    for (let i = 0; i < 5; i++) list.push(prim(CONE, i % 2 ? 0x2f9a3f : 0x1f7a35, 0, 1.9 + i * 1.05, 0, 0, i, 0, 2.15 - i * 0.38, 1.9, 2.15 - i * 0.38));
+    list.push(prim(BALL, 0xffffff, -0.35, 4.1, 1.05, 0, 0, 0, 0.26, 0.3, 0.16), prim(BALL, 0xffffff, 0.35, 4.1, 1.05, 0, 0, 0, 0.26, 0.3, 0.16), prim(BALL, 0x22120a, -0.33, 4.08, 1.2, 0, 0, 0, 0.1, 0.12, 0.06),
+      prim(BALL, 0x22120a, 0.33, 4.08, 1.2, 0, 0, 0, 0.1, 0.12, 0.06), prim(BALL, 0x5e1016, 0, 3.45, 1.35, 0, 0, 0, 0.5, 0.26, 0.16));
+    for (let i = 0; i < 5; i++) list.push(prim(CONE, 0xffc93c, Math.sin(i / 5 * TAU) * 0.28, 7.15 + Math.cos(i / 5 * TAU) * 0.28, 0, 0, 0, -i / 5 * TAU, 0.17, 0.5, 0.12));
+    return list;
+  },
+};
+const proceduralParts = name => [{ geometry: mergeGeometries(PROCEDURAL[name]()), material: lowPoly, matrix: new THREE.Matrix4() }];
+
+// Scale to the target height, centre on X/Z and drop the feet onto y = 0.
+function normalizeParts(parts, spec) {
+  const box = new THREE.Box3(), b = new THREE.Box3();
+  for (const p of parts) { p.geometry.computeBoundingBox(); box.union(b.copy(p.geometry.boundingBox).applyMatrix4(p.matrix)); }
+  const k = spec.height * spec.scale * CONFIG.MODEL_SCALE / Math.max(1e-4, box.max.y - box.min.y);
+  const fit = new THREE.Matrix4().makeRotationY(spec.yaw).multiply(new THREE.Matrix4().makeScale(k, k, k))
+    .multiply(new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2));
+  fit.elements[13] += spec.groundOffset;
+  for (const p of parts) p.matrix.premultiply(fit);
+  return parts;
+}
+function partsFromGLTF(gltf) {
+  const parts = [];
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse(o => {
+    if (!o.isMesh) return;
+    const material = o.material;
+    if (material.map) { material.emissiveMap = material.map; material.emissive.set(0xffffff); material.emissiveIntensity = 0.42; } // keeps dark textures readable at night
+    else if (o.geometry.attributes.color) material.color.multiplyScalar(1.5); // same idea for vertex-coloured models
+    parts.push({ geometry: o.geometry, material, matrix: o.matrixWorld.clone() });
+  });
+  return parts;
+}
+
+/* ---- Soft rig: the models have no skeleton, so the vertex shader bends them around the joints listed in CONFIG.MODELS ---- */
+const RIG_KIND = { sheru: 0, elf: 0, santa: 0, guard: 0, reindeer: 1, snowman: 2, tree: 3 };
+const BUILTIN_RIGS = { // the low-poly stand-ins have different proportions
+  sheru: [0.27, 0.14, 0.52, 0.56, 0.155, 0.02, 0.2], elf: [0.19, 0.1, 0.5, 0.52, 0.1, 0.03, 0.38], snowman: [0.1, 0.05, 0.56, 0.62, 0.17, 0.04, 0.4],
+  reindeer: [0.3, 0.15, 0.48, 0.54, 0.3, 0.05, 0.5], santa: [0.2, 0.1, 0.56, 0.58, 0.22, 0.04, 0.34], tree: [0, 0, 0, 0, 0, 0, 0], guard: [0.33, 0.16, 0.66, 0.7, 0.16, 0.02, 0.3] };
+const flexTime = { value: 0 };
+const newPose = () => ({ a: new THREE.Vector4(0, 0, 0, 0), b: new THREE.Vector4(0, 0, 1, 0) }); // a: phase, stride, arm action, sideways lag. b: twist, bow, liveliness, hip turn
+const heroPose = newPose(), treePose = newPose();
+const FLEX_GLSL = `
+uniform float fTime, fPower, fHeight; uniform vec4 fJoint; uniform vec4 fArm; uniform float fBoth;
+#ifdef USE_INSTANCING
+attribute vec4 aPoseA, aPoseB;
+#else
+uniform vec4 aPoseA, aPoseB;
+#endif
+vec3 flexP, flexN;
+void bendX(vec2 at, float a) { float c = cos(a), s = sin(a); mat2 m = mat2(c, s, -s, c); flexP.yz = at + m * (flexP.yz - at); flexN.yz = m * flexN.yz; }
+void bendY(float a) { float c = cos(a), s = sin(a); mat2 m = mat2(c, -s, s, c); flexP.xz = m * flexP.xz; flexN.xz = m * flexN.xz; }
+void bendZ(vec2 at, float a) { float c = cos(a), s = sin(a); mat2 m = mat2(c, s, -s, c); flexP.xy = at + m * (flexP.xy - at); flexN.xy = m * flexN.xy; }
+float below(float edge, float soft, float v) { return 1. - smoothstep(edge - soft, edge + soft, v); }
+void flex(vec3 pos, vec3 nor) {
+  vec3 o = pos / fHeight; flexP = o; flexN = nor;
+  float ph = aPoseA.x, run = aPoseA.y * fPower, act = aPoseA.z, lag = aPoseA.w * fPower, twist = aPoseB.x * fPower, bow = aPoseB.y * fPower, live = aPoseB.z * fPower;
+  float hip = fJoint.x, knee = fJoint.y, sh = fJoint.z, neck = fJoint.w, side = o.x > 0. ? 1. : -1.;
+  float inner = fArm.x + max(0., sh - o.y) * fArm.w, arm = smoothstep(inner, inner + fArm.y, abs(o.x)) * smoothstep(fArm.z - .04, fArm.z + .04, o.y) * (1. - smoothstep(sh, sh + .07, o.y));
+#if RIG == 0
+  float lr = smoothstep(-.025, .025, o.x) * 2. - 1., s = sin(ph) * lr, c = cos(ph) * lr;
+  float up = smoothstep(hip - .04, sh, o.y), lift = fBoth > .5 ? abs(act) : max(0., act * side), elbow = mix(fArm.z, sh, fBoth > .5 ? .74 : .62);
+  if (fBoth > 1.5) arm *= side > 0. ? 0. : .3; // Santa: one hand stays on the sack, the other is as big as an elf
+  bendX(vec2(knee, 0.), below(knee, .04, o.y) * run * (.12 + 1.05 * max(0., -c)));
+  bendX(vec2(hip, 0.), below(hip - .02, .05, o.y) * (1. - arm) * run * s * .68);
+  bendX(vec2(elbow, 0.), -arm * below(elbow, .05, o.y) * (.12 * live + run * .8 + lift * .5));
+  bendZ(vec2(side * fArm.x, sh), arm * side * (.05 * sin(fTime * 2.1) * live + run * .1 + lift * .35));
+  bendX(vec2(sh, 0.), arm * (-s * .75 * run - lift * 1.5));
+  flexP.z *= 1. + .035 * live * sin(fTime * 2.4 + ph) * smoothstep(hip, sh, o.y) * (1. - smoothstep(sh, neck, o.y)) * (1. - arm);
+  bendX(vec2(neck, 0.), smoothstep(neck - .03, neck + .05, o.y) * (-bow * .55 + sin(ph * 2.) * .07 * run + sin(fTime * 1.7) * .03 * live));
+  bendZ(vec2(0., neck), smoothstep(neck - .03, neck + .05, o.y) * (-lag * 1.6 + sin(fTime * 1.1) * .03 * live));
+  bendX(vec2(hip, 0.), up * bow);
+  bendY(up * (twist + sin(ph) * .22 * run) + (1. - up) * aPoseB.w);
+#elif RIG == 1
+  float front = smoothstep(-.08, .08, o.z), lr = smoothstep(-.02, .02, o.x) * 2. - 1.;
+  float leg = ph + mix(1.5708 * (1. - lr * (front * 2. - 1.)), front * 2.3 + lr * .25, clamp(act, 0., 1.)), at = mix(-.27, .24, front);
+  bendX(vec2(knee, at), below(knee, .04, o.y) * run * (front * 2. - 1.) * (.1 + .9 * max(0., -cos(leg))));
+  bendX(vec2(hip, at), below(hip - .03, .05, o.y) * run * sin(leg) * .62);
+  float head = smoothstep(neck - .08, neck + .08, o.y), horn = smoothstep(.76, .92, o.y);
+  bendX(vec2(neck - .05, .1), head * (bow + sin(ph * 2.) * .13 * run + sin(fTime * 2.3) * .05 * live));
+  bendZ(vec2(0., neck), head * (-lag * 1.8 + sin(ph) * .12 * run));
+  flexP.xy += horn * vec2(sin(fTime * 6. + o.z * 9. + ph), cos(fTime * 7. + o.x * 11.)) * .022 * live;
+  flexP.x += sin(ph * 1.3 + o.y * 13. + o.z * 8.) * .013 * live;
+  flexP.y += sin(o.z * 5. - ph) * .04 * run * smoothstep(hip - .05, hip + .1, o.y);
+#elif RIG == 2
+  float head = smoothstep(neck - .05, neck + .05, o.y), wave = sin(ph * 2. - o.y * 7.);
+  flexP.xz *= 1. + .075 * wave * live * (1. - head) * smoothstep(.03, .2, o.y); flexP.y *= 1. - .035 * sin(ph * 2.) * live;
+  bendZ(vec2(side * fArm.x, sh - .04), arm * side * (.2 + sin(ph * 1.5 + side) * .5 * live + abs(act) * .9));
+  bendX(vec2(sh - .04, 0.), -arm * (cos(ph * 1.5) * .35 * live + abs(act) * 1.2));
+  bendX(vec2(neck, 0.), head * (-bow * .5 + cos(ph) * .1 * live)); bendZ(vec2(0., neck), head * (sin(ph) * .22 * live - lag * 2.));
+  bendX(vec2(.1, 0.), smoothstep(.08, .7, o.y) * bow); flexP.x += sin(ph - o.y * 3.) * .06 * live * o.y;
+#else
+  float r = length(o.xz);
+  flexP.xz += vec2(lag, bow) * o.y * o.y; flexP.y += sin(fTime * 2.2 + o.y * 22. + atan(o.x, o.z) * 3.) * r * r * (.16 * live + act * .7);
+  bendY(sin(fTime * .9 - o.y * 3.) * .07 * live * o.y);
+#endif
+#if RIG < 3
+  flexP.x += lag * o.y * o.y;
+#endif
+  flexP *= fHeight;
+}`;
+function hookFlex(material, name, rig, height, pose, vertex) {
+  material.defines = { ...material.defines, RIG: RIG_KIND[name] };
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { fTime: flexTime, fPower: { value: CONFIG.FLEX }, fHeight: { value: height }, fJoint: { value: new THREE.Vector4(...rig.slice(0, 4)) }, fArm: { value: new THREE.Vector4(rig[4], rig[5], rig[6], rig[7] || 0) }, fBoth: { value: name === 'santa' ? 2 : name === 'elf' || name === 'guard' ? 1 : 0 } });
+    if (pose) Object.assign(shader.uniforms, { aPoseA: { value: pose.a }, aPoseB: { value: pose.b } });
+    shader.vertexShader = vertex(shader.vertexShader.replace('#include <common>', '#include <common>\n' + FLEX_GLSL));
+  };
+  material.customProgramCacheKey = () => 'flex' + vertex.name + RIG_KIND[name];
+  return material;
+}
+const bodyVertex = code => code.replace('#include <beginnormal_vertex>', 'flex(position, normal); vec3 objectNormal = flexN;\n#ifdef USE_TANGENT\nvec3 objectTangent = tangent.xyz;\n#endif').replace('#include <begin_vertex>', 'vec3 transformed = flexP;');
+const shadowVertex = code => code.replace('#include <begin_vertex>', 'flex(position, vec3(0., 1., 0.)); vec3 transformed = flexP;');
+// Ornaments ride the branch they hang from: same bend, evaluated at the hook.
+const ornamentVertex = code => code.replace('uniform vec4 aPoseA, aPoseB;', '').replace('attribute vec4 aPoseA, aPoseB;', 'uniform vec4 aPoseA, aPoseB;')
+  .replace('#include <begin_vertex>', 'vec3 hook = instanceMatrix[3].xyz; flex(hook, vec3(0., 1., 0.)); vec3 transformed = position + (flexP - hook) / length(instanceMatrix[0].xyz);');
+// Bake the fit into the vertices so the shader works in metres with the feet at zero.
+function makeFlexible(name, parts, rig) {
+  const spec = CONFIG.MODELS[name], height = spec.height * spec.scale * CONFIG.MODEL_SCALE, pose = name === 'sheru' ? heroPose : name === 'tree' ? treePose : null;
+  return parts.map(p => {
+    const from = p.geometry, geometry = new THREE.BufferGeometry(), n = from.attributes.position.count, nm = new THREE.Matrix3().getNormalMatrix(p.matrix);
+    if (!from.attributes.normal) from.computeVertexNormals();
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { _v.fromBufferAttribute(from.attributes.position, i).applyMatrix4(p.matrix).toArray(pos, i * 3); _v.fromBufferAttribute(from.attributes.normal, i).applyMatrix3(nm).normalize().toArray(nor, i * 3); }
+    for (const key of ['uv', 'color']) if (from.attributes[key]) geometry.setAttribute(key, from.attributes[key]);
+    geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geometry.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geometry.setIndex(from.index);
+    const shadow = pose && hookFlex(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), name, rig, height, pose, shadowVertex);
+    return { geometry, material: hookFlex(p.material.clone(), name, rig, height, pose, bodyVertex), shadow, matrix: new THREE.Matrix4() };
+  });
+}
+const heroRoot = new THREE.Group(), treeRoot = new THREE.Group();
+scene.add(heroRoot, treeRoot);
+let treeMaterials = [];
+const enemyMeshes = {};   // type -> [{ mesh, matrix }]
+const ENEMY_CAPS = { elf: 64, snowman: 64, reindeer: 64, santa: 4, gift: 30 };
+
+function setGroupModel(root, parts) {
+  for (const child of root.children.filter(c => c.userData.isModel)) root.remove(child);
+  for (const p of parts) {
+    const mesh = new THREE.Mesh(p.geometry, p.material);
+    mesh.matrixAutoUpdate = false; mesh.matrix.copy(p.matrix);
+    mesh.castShadow = true; mesh.userData.isModel = true; mesh.customDepthMaterial = p.shadow; mesh.frustumCulled = false;
+    root.add(mesh);
+  }
+}
+function setEnemyModel(type, parts) {
+  for (const p of enemyMeshes[type] || []) { scene.remove(p.mesh); p.mesh.dispose(); }
+  enemyMeshes[type] = parts.map(p => { const cap = ENEMY_CAPS[type], mesh = makePool(p.geometry, p.material, cap), poses = [];
+    for (const key of ['aPoseA', 'aPoseB']) { const at = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); at.setUsage(THREE.DynamicDrawUsage); p.geometry.setAttribute(key, at); poses.push(at); }
+    scene.add(mesh); return { mesh, matrix: p.matrix, poses };
+  });
+}
+function installModel(name, source, rig) {
+  const parts = makeFlexible(name, normalizeParts(source, CONFIG.MODELS[name]), rig);
+  if (name === 'sheru') setGroupModel(heroRoot, parts);
+  else if (name === 'tree') {
+    for (const p of parts) p.material.transparent = true;
+    treeMaterials = parts.map(p => p.material);
+    setGroupModel(treeRoot, parts);
+    findOrnamentSpots();
+  } else setEnemyModel(name, parts);
+}
+// The built-in cast is installed first, so the game is playable at once. Each GLB replaces its stand-in when it arrives.
+function loadAssets() {
+  for (const name in CONFIG.MODELS) installModel(name, proceduralParts(name), BUILTIN_RIGS[name]);
+  if (!CONFIG.USE_GLB_MODELS) return;
+  const loader = new GLTFLoader();
+  for (const name in CONFIG.MODELS) {
+    loader.loadAsync('./models/' + CONFIG.MODELS[name].file)
+      .then(gltf => { const parts = partsFromGLTF(gltf); if (parts.length) installModel(name, parts, CONFIG.MODELS[name].rig || BUILTIN_RIGS[name]); })
+      .catch(() => console.info(`[models] ${CONFIG.MODELS[name].file} not available, using the built-in ${name}`));
+  }
+}
+
+/* ---- Ornaments: spots are found by shooting rays at whatever tree is installed ---- */
+const ornaments = [];
+let freeSpots = [];
+const spots = [];
+const ornamentGeo = mergeGeometries([prim(BALL, 0xffffff), prim(CYL, 0xffd98a, 0, 1.1, 0, 0, 0, 0, 0.32, 0.3, 0.32)]);
+const ornamentMesh = makePool(ornamentGeo, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.25, roughness: 0.3, emissive: 0x442211 }), CONFIG.ORNAMENT.max);
+hookFlex(ornamentMesh.material, 'tree', BUILTIN_RIGS.tree, CONFIG.MODELS.tree.height * CONFIG.MODELS.tree.scale * CONFIG.MODEL_SCALE, treePose, ornamentVertex);
+treeRoot.add(ornamentMesh);
+function findOrnamentSpots() {
+  const ray = new THREE.Raycaster(), from = new THREE.Vector3(), dir = new THREE.Vector3();
+  const meshes = treeRoot.children.filter(c => c.userData.isModel), h = CONFIG.MODELS.tree.height, n = CONFIG.ORNAMENT.max;
+  treeRoot.position.set(0, 0, 0); treeRoot.rotation.set(0, 0, 0); treeRoot.scale.setScalar(1); treeRoot.updateMatrixWorld(true);
+  spots.length = 0;
+  for (let i = 0; i < n; i++) {
+    const a = i * 2.39996, y = h * (0.2 + 0.64 * (1 - Math.sqrt(1 - (i + 0.5) / n)));
+    from.set(Math.sin(a) * 14, y, Math.cos(a) * 14); dir.set(-from.x, 0, -from.z).normalize();
+    ray.set(from, dir);
+    const hit = ray.intersectObjects(meshes, false)[0], r = hit ? 14 - hit.distance + 0.12 : (1 - y / h) * h * 0.3;
+    spots.push(new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r));
+  }
+  ornaments.forEach(o => { o.dirty = true; });
+}
+
+/* ---- Environment ---- */
+const bulbs = [];
+let bulbMesh, windowMaterial, groundMaterial, snowMaterial, starSprite;
+function canvasTexture(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+function buildEnvironment() {
+  const groundTex = canvasTexture(1024, 1024, (g, w) => {
+    g.fillStyle = '#d5def5'; g.fillRect(0, 0, w, w);
+    const c = w / 2;
+    for (let r = 12; r > 0; r--) for (let i = 0; i < r * 8; i++) {
+      const a = i / (r * 8) * TAU, a2 = (i + 0.94) / (r * 8) * TAU, R = r * 22, R0 = R - 20;
+      g.fillStyle = (i + r) % 2 ? '#aebbe0' : (r % 4 === 0 ? '#e0a0a8' : '#c3cdec');
+      g.beginPath(); g.arc(c, c, R, a, a2); g.arc(c, c, R0, a2, a, true); g.fill();
+    }
+    for (let i = 0; i < 420; i++) {
+      const x = rand(w), y = rand(w), r = rand(8, 48), gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, 'rgba(244,248,255,.75)'); gr.addColorStop(1, 'rgba(244,248,255,0)');
+      g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+  });
+  groundMaterial = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.9 });
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(62, 64), groundMaterial);
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+  const names = ['404 TOYS', 'SLOP & SHOP', 'GULAB JAMUN PRO', 'SIX FINGER GLOVES', 'BHAI BURGER', 'CHAIN REACTION', 'UNCANNY VALET', 'REFUND? NO.', 'SNOW BIG DEAL', 'EMI FOR ELVES', 'GPU SWEETS', 'FAKE ROLEX REAL'];
+  const signTex = canvasTexture(512, 768, (g) => {
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    names.forEach((n, i) => {
+      g.fillStyle = ['#d9263a', '#1d6b3a', '#6b2a8c', '#b8560a'][i % 4]; g.fillRect(0, i * 64, 512, 64);
+      g.fillStyle = '#ffd54a'; g.font = '38px Bungee, "Arial Black", Impact, sans-serif'; g.fillText(n, 256, i * 64 + 35, 480);
+    });
+  });
+  const solid = [], glow = [], signs = [], walls = [0xc65b4a, 0x4a7fb5, 0xd9a441, 0x7a5bb0, 0x4f9e77, 0xcf6f92];
+  let shop = 0;
+  for (let i = 0; i < 16; i++) {
+    const a = (i + 0.5) / 16 * TAU, base = new THREE.Matrix4().makeRotationY(a + Math.PI).setPosition(Math.sin(a) * 45, 0, Math.cos(a) * 45);
+    const add = (list, g) => list.push(g.applyMatrix4(base));
+    if (i % 4 === 0) { // gate where enemies walk in
+      for (const s of [-1, 1]) for (let k = 0; k < 7; k++) add(solid, prim(CYL, k % 2 ? 0xffffff : 0xd9263a, s * 5, 0.6 + k * 1.1, 4, 0, 0, 0, 0.5, 1.1, 0.5));
+      add(solid, prim(BOX, 0xd9263a, 0, 8.4, 4, 0, 0, 0, 12.5, 1.5, 1)); add(solid, prim(BOX, 0xffffff, 0, 9.3, 4, 0, 0, 0, 13, 0.4, 1.4));
+      continue;
+    }
+    const h = rand(7.5, 12), wall = walls[shop % walls.length];
+    add(solid, prim(BOX, wall, 0, h / 2, -3, 0, 0, 0, 15.5, h, 8)); add(solid, prim(BOX, 0xf4f8ff, 0, h + 0.35, -3, 0, 0, 0, 16.4, 0.9, 8.8));
+    add(solid, prim(BOX, 0x3a2340, 0, 1.9, 1.05, 0, 0, 0, 2.4, 3.8, 0.2));
+    for (let k = 0; k < 8; k++) add(solid, prim(BOX, k % 2 ? 0xffffff : 0xd9263a, -6.6 + k * 1.89, 4.5, 2, 0.45, 0, 0, 1.89, 0.15, 2.1));
+    for (const x of [-4.6, 4.6]) add(glow, prim(BOX, 0xffc56b, x, 2.1, 1.05, 0, 0, 0, 4.6, 2.6, 0.15));
+    for (let x = -5.4; x < 6; x += 3.6) if (h > 8.6) add(glow, prim(BOX, pick([0xffd98a, 0xff9f5a, 0x9fd8ff]), x, h - 1.3, 1.05, 0, 0, 0, 1.5, 1.4, 0.12));
+    const sign = new THREE.PlaneGeometry(11, 1.4), uv = sign.attributes.uv;
+    for (let k = 0; k < 4; k++) uv.setY(k, 1 - (shop + 1 - uv.getY(k)) / 12);
+    signs.push(sign.translate(0, 6.2, 1.2).applyMatrix4(base)); shop++;
+  }
+  for (let i = 0; i < 26; i++) { // snow heaps, candy canes and gift piles round the edge
+    const a = rand(TAU), r = rand(31, 37), x = Math.sin(a) * r, z = Math.cos(a) * r, k = i % 3;
+    if (Math.abs(Math.sin((a / TAU * 16 - 0.5) * Math.PI / 4)) < 0.45) continue; // keep the gates clear
+    if (k === 0) solid.push(prim(BALL, 0xf4f8ff, x, 0, z, 0, a, 0, rand(1.5, 3), rand(0.8, 1.6), rand(1.5, 2.6)));
+    else if (k === 1) for (let j = 0; j < 6; j++) solid.push(prim(CYL, j % 2 ? 0xffffff : 0xd9263a, x, 0.35 + j * 0.65, z, 0, 0, 0, 0.24, 0.65, 0.24));
+    else for (let j = 0; j < 3; j++) solid.push(prim(BOX, pick([0xd9263a, 0x2c9b45, 0xffc93c, 0x7a5bb0]), x + rand(-1, 1), 0.6, z + rand(-1, 1), 0, rand(3), 0, 1.2, 1.2, 1.2));
+  }
+  scene.add(new THREE.Mesh(mergeGeometries(solid), lowPoly));
+  windowMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
+  scene.add(new THREE.Mesh(mergeGeometries(glow), windowMaterial));
+  const signMaterial = new THREE.MeshBasicMaterial({ map: signTex });
+  scene.add(new THREE.Mesh(mergeGeometries(signs), signMaterial));
+
+  const poles = [];
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * TAU, b = (i + 1) / 12 * TAU, R = 40;
+    poles.push(prim(CYL, 0x4a3a66, Math.sin(a) * R, 3.6, Math.cos(a) * R, 0, 0, 0, 0.12, 7.2, 0.12));
+    for (let k = 0; k < 15; k++) { const t = k / 15; bulbs.push([Math.sin(a) * R * (1 - t) + Math.sin(b) * R * t, 7 - Math.sin(t * Math.PI) * 1.7, Math.cos(a) * R * (1 - t) + Math.cos(b) * R * t]); }
+  }
+  scene.add(new THREE.Mesh(mergeGeometries(poles), lowPoly));
+  bulbMesh = makePool(new THREE.SphereGeometry(0.24, 7, 6), new THREE.MeshBasicMaterial(), bulbs.length);
+  bulbs.forEach((b, i) => bulbMesh.setMatrixAt(i, _m.makeTranslation(b[0], b[1], b[2])));
+  bulbMesh.count = bulbs.length; scene.add(bulbMesh);
+
+  const starPos = new Float32Array(700 * 3);
+  for (let i = 0; i < 700; i++) { _v.set(rand(-1, 1), rand(0.05, 1), rand(-1, 1)).normalize().multiplyScalar(200).toArray(starPos, i * 3); }
+  const starGeo = new THREE.BufferGeometry(); starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xfff3d6, size: 1.8, sizeAttenuation: false, fog: false })));
+  const moon = new THREE.Mesh(new THREE.CircleGeometry(13, 32), new THREE.MeshBasicMaterial({ color: 0xffe9b8, fog: false }));
+  moon.position.set(75, 80, 140); moon.lookAt(0, 0, 0); scene.add(moon);
+
+  const glowTex = canvasTexture(64, 64, g => { const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,220,120,1)'); r.addColorStop(1, 'rgba(255,180,40,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); });
+  starSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  starSprite.position.y = CONFIG.MODELS.tree.height * 0.94; treeRoot.add(starSprite);
+
+  // Snow lives entirely in the vertex shader: zero CPU cost per flake.
+  const n = CONFIG.FX.snow, flakes = new Float32Array(n * 3);
+  for (let i = 0; i < n * 3; i++) flakes[i] = Math.random();
+  const snowGeo = new THREE.BufferGeometry(); snowGeo.setAttribute('position', new THREE.BufferAttribute(flakes, 3));
+  snowMaterial = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: { t: { value: 0 }, center: { value: new THREE.Vector3() }, px: { value: 1 } },
+    vertexShader: `uniform float t, px; uniform vec3 center; void main() { vec3 b = vec3(60., 26., 60.);
+      vec3 p = position * b; p.y -= t * (2. + position.x * 2.); p.x += sin(t * .7 + position.z * 40.) * 1.2; p.z += t * .8;
+      p = mod(p - center + b * .5, b) - b * .5 + center; p.y = mod(p.y, 26.);
+      vec4 mv = viewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = px * (30. + position.y * 50.) / max(1., -mv.z); }`,
+    fragmentShader: `void main() { float d = length(gl_PointCoord - .5); gl_FragColor = vec4(1., 1., 1., smoothstep(.5, .15, d) * .8); }`,
+  });
+  const snow = new THREE.Points(snowGeo, snowMaterial); snow.frustumCulled = false; scene.add(snow);
+}
+
+/* ============================================================ INPUT */
+const input = { keys: new Set(), mx: 0, my: -0.1, hover: false, lastMouse: -99, locked: false, touch: false, sx: 0, sy: 0 };
+const isTouch = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0;
+const steer = { x: 0, y: 0 };
+function readMove() {
+  const k = input.keys;
+  steer.x = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) + input.sx;
+  steer.y = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) + input.sy;
+  const l = Math.hypot(steer.x, steer.y); if (l > 1) { steer.x /= l; steer.y /= l; }
+}
+function bindInput() {
+  addEventListener('keydown', e => {
+    if (!$('buy').hidden) { if (e.code === 'Escape') { e.preventDefault(); closeBuy(); } return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) && game.state === 'play') e.preventDefault();
+    if (e.repeat) return;
+    if (e.code === 'KeyM') return toggleMute();
+    if (game.state === 'title') { if (e.code === 'Enter' && document.activeElement !== $('start')) startGame(); return; }
+    if (game.state === 'over') { if (e.code === 'KeyR') startGame(); return; }
+    if (e.code === 'KeyP' || e.code === 'Escape') return setPaused(!game.paused);
+    if (game.paused) return;
+    input.keys.add(e.code);
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Space') dash();
+    else if (e.code === 'KeyQ') gangsterEntry();
+    else if (e.code === 'KeyB') { e.preventDefault(); openBuy(); }
+    else if (e.code === 'KeyL') { if (input.locked) document.exitPointerLock(); else renderer.domElement.requestPointerLock(); }
+    else if (e.code.startsWith('Digit')) choosePower(+e.code.slice(5) - 1);
+  });
+  addEventListener('keyup', e => input.keys.delete(e.code));
+  addEventListener('blur', () => { input.keys.clear(); if (game.state === 'play' && $('buy').hidden) setPaused(true); });
+  document.addEventListener('mouseleave', () => { input.hover = false; });
+  document.addEventListener('pointerlockchange', () => { input.locked = document.pointerLockElement === renderer.domElement; });
+  addEventListener('mousemove', e => {
+    if (input.locked) { if (!game.paused) cam.yaw -= e.movementX * CONFIG.CAMERA.mouseLook; return; }
+    input.mx = e.clientX / innerWidth * 2 - 1; input.my = 1 - e.clientY / innerHeight * 2; input.hover = true; input.lastMouse = game.time;
+  });
+  // Buttons keep keyboard focus after a click, and Space would press them again mid-fight.
+  $('hud').addEventListener('click', () => document.activeElement.blur());
+  $('start').onclick = $('again').onclick = startGame;
+  $('resume').onclick = () => setPaused(false);
+  $('mute').onclick = toggleMute;
+  $('ultSlot').onclick = gangsterEntry; $('buySlot').onclick = openBuy;
+  addEventListener('resize', resize);
+  if (isTouch) {
+    input.touch = true; document.body.classList.add('touch');
+    const stick = $('stick'), nub = $('nub');
+    const move = e => {
+      const r = stick.getBoundingClientRect(); let x = (e.clientX - r.left) / r.width * 2 - 1, y = (e.clientY - r.top) / r.height * 2 - 1;
+      const l = Math.max(1, Math.hypot(x, y)); x /= l; y /= l; input.sx = x; input.sy = -y; nub.style.transform = `translate(${x * 38}px, ${y * 38}px)`;
+    };
+    const end = () => { input.sx = input.sy = 0; nub.style.transform = ''; };
+    stick.addEventListener('pointerdown', e => { stick.setPointerCapture(e.pointerId); move(e); });
+    stick.addEventListener('pointermove', e => { if (stick.hasPointerCapture(e.pointerId)) move(e); });
+    stick.addEventListener('pointerup', end); stick.addEventListener('pointercancel', end);
+    $('tDash').addEventListener('pointerdown', dash); $('tUlt').addEventListener('pointerdown', gangsterEntry); $('tBuy').onclick = openBuy;
+  }
+}
+
+/* ============================================================ AUDIO */
+const audio = { ctx: null, out: null, music: null, noise: null, muted: false, next: 0, step: 0, last: {} };
+function initAudio() {
+  if (audio.ctx) { audio.ctx.resume(); return; }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  const c = audio.ctx = new Ctx();
+  const squash = c.createDynamicsCompressor(); squash.connect(c.destination);
+  audio.out = c.createGain(); audio.out.gain.value = audio.muted ? 0 : 0.55; audio.out.connect(squash);
+  audio.music = c.createGain(); audio.music.gain.value = 0.42; audio.music.connect(audio.out);
+  audio.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
+  const d = audio.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+function tone(freq, at, dur, type, vol, to, bus = audio.out) {
+  const o = audio.ctx.createOscillator(), g = audio.ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, at); if (to) o.frequency.exponentialRampToValueAtTime(to, at + dur);
+  g.gain.setValueAtTime(vol, at); g.gain.exponentialRampToValueAtTime(0.0008, at + dur);
+  o.connect(g).connect(bus); o.start(at); o.stop(at + dur + 0.02);
+}
+function hiss(at, dur, vol, freq, type = 'bandpass', bus = audio.out) {
+  const s = audio.ctx.createBufferSource(), f = audio.ctx.createBiquadFilter(), g = audio.ctx.createGain();
+  s.buffer = audio.noise; f.type = type; f.frequency.value = freq; g.gain.setValueAtTime(vol, at); g.gain.exponentialRampToValueAtTime(0.0008, at + dur);
+  s.connect(f).connect(g).connect(bus); s.start(at, rand(0.5), dur + 0.02);
+}
+let coinStreak = 0, coinStreakAt = 0;
+const SFX = {
+  throw: t => { hiss(t, 0.09, 0.13, 1500 + rand(900)); },
+  hit: t => { tone(170 + rand(50), t, 0.09, 'triangle', 0.24, 70); },
+  sold: t => { tone(660, t, 0.07, 'square', 0.08); tone(990, t + 0.05, 0.12, 'square', 0.08); },
+  coin: t => { coinStreak = t - coinStreakAt < 0.6 ? Math.min(coinStreak + 1, 14) : 0; coinStreakAt = t; const f = 880 * Math.pow(2, coinStreak / 12); tone(f, t, 0.06, 'sine', 0.16); tone(f * 1.5, t + 0.04, 0.16, 'sine', 0.14); },
+  dash: t => { hiss(t, 0.22, 0.4, 700, 'highpass'); tone(200, t, 0.18, 'sawtooth', 0.08, 700); },
+  thud: t => { tone(110, t, 0.24, 'sine', 0.55, 38); hiss(t, 0.09, 0.2, 380); },
+  boom: t => { tone(150, t, 0.6, 'sine', 0.8, 28); hiss(t, 0.5, 0.55, 480, 'lowpass'); },
+  ult: t => { tone(55, t, 1.5, 'sawtooth', 0.4, 27); tone(110, t, 1.3, 'square', 0.15, 41); hiss(t, 1.2, 0.7, 300, 'lowpass'); [392, 494, 587, 784].forEach((f, i) => tone(f, t + 0.1 + i * 0.09, 0.8, 'sawtooth', 0.1)); },
+  boss: t => { [98, 92.5, 73.4].forEach((f, i) => { tone(f, t + i * 0.34, 0.7, 'sawtooth', 0.34); tone(f * 1.414, t + i * 0.34, 0.7, 'square', 0.1); }); },
+  chaos: t => { [523, 415, 659, 494, 784].forEach((f, i) => tone(f, t + i * 0.07, 0.14, 'square', 0.12)); },
+  freeze: t => { [1568, 2093, 2637].forEach((f, i) => tone(f, t + i * 0.04, 0.3, 'sine', 0.09)); },
+  zap: t => { tone(1900, t, 0.16, 'sawtooth', 0.14, 160); hiss(t, 0.12, 0.2, 4200, 'highpass'); },
+  buy: t => { hiss(t, 0.05, 0.4, 2600); [784, 988, 1175, 1568].forEach((f, i) => tone(f, t + 0.06 + i * 0.06, 0.25, 'triangle', 0.2)); },
+  wave: t => { [523, 659, 784, 1047].forEach((f, i) => tone(f, t + i * 0.09, 0.3, 'triangle', 0.2)); },
+  over: t => { [392, 370, 349, 262].forEach((f, i) => tone(f, t + i * 0.26, 0.5, 'sawtooth', 0.18, f * 0.94)); },
+};
+function sfx(name, gap = 0.045) {
+  if (!audio.ctx || audio.muted) return;
+  const t = audio.ctx.currentTime;
+  if (t - (audio.last[name] ?? -9) < gap) return;
+  audio.last[name] = t; SFX[name](t);
+}
+// Original festive riff in D: bells on top, a bouncing bass and a dhol-style kick underneath.
+const BELLS = [74, 0, 78, 74, 81, 0, 78, 0, 79, 0, 76, 79, 78, 76, 74, 0, 71, 0, 74, 78, 76, 0, 73, 0, 74, 78, 81, 86, 85, 0, 81, 0];
+const BASS = [38, 0, 50, 38, 0, 38, 50, 0, 43, 0, 55, 43, 0, 43, 55, 0, 35, 0, 47, 35, 0, 35, 47, 0, 45, 0, 57, 45, 0, 45, 57, 45];
+const DHOL = [1, 0, 0, 2, 0, 2, 1, 0];
+const midi = n => 440 * Math.pow(2, (n - 69) / 12);
+function updateMusic() {
+  if (!audio.ctx || audio.muted || audio.ctx.state !== 'running') return;
+  const now = audio.ctx.currentTime, beat = 60 / (chaos.active.length ? 150 : wave.boss ? 142 : 126) / 4 * 1.25;
+  if (audio.next < now) audio.next = now + 0.02;
+  while (audio.next < now + 0.12) {
+    const s = audio.step++ % 32, t = audio.next, shift = wave.boss ? -2 : 0;
+    if (BELLS[s]) { const f = midi(BELLS[s] + shift); tone(f, t, 0.35, 'sine', 0.2, 0, audio.music); tone(f * 2.76, t, 0.12, 'sine', 0.06, 0, audio.music); }
+    if (BASS[s] && game.state === 'play') tone(midi(BASS[s] + shift), t, 0.17, 'triangle', 0.36, 0, audio.music);
+    if (game.state === 'play') { const d = DHOL[s % 8]; if (d === 1) tone(125, t, 0.17, 'sine', 0.6, 45, audio.music); else if (d === 2) tone(260, t, 0.07, 'triangle', 0.26, 190, audio.music); }
+    if (s % 2 === 0) hiss(t, 0.05, s % 4 ? 0.09 : 0.16, 7500, 'highpass', audio.music); // sleigh bells
+    audio.next += beat;
+  }
+}
+function toggleMute() {
+  audio.muted = !audio.muted;
+  if (audio.out) audio.out.gain.value = audio.muted ? 0 : 0.55;
+  $('mute').textContent = audio.muted ? '🔇' : '🔊';
+}
+
+/* ============================================================ ENTITIES */
+const game = { state: 'title', paused: false, time: 0, real: 0, slow: 0, slowScale: 1, hitstop: 0, trauma: 0, score: 0, coins: 0, dying: 0 };
+const cam = { yaw: 0, pos: new THREE.Vector3(0, 6, -20), look: new THREE.Vector3(), kick: 0, dist: 1 };
+const hero = { x: 0, y: 0, z: -10, vx: 0, vy: 0, vz: 0, yaw: Math.PI, scale: 1, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, dashX: 0, dashZ: 1, stun: 0, safe: 0, step: 0, spin: 0, stomp: 0, ult: 0, side: 1, thrown: 9, run: 0, hips: 0, lag: 0, lagV: 0, bow: 0, bowV: 0 };
+const tree = { hp: 1, maxHp: 1, shake: 0, sqz: 0, opacity: 1, yaw: Math.PI };
+const mods = { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 };
+const stats = { kills: 0, hurt: {}, orders: [], hung: 0 };
+
+const enemies = Array.from({ length: CONFIG.MAX_ENEMIES + 30 }, () => ({ active: false, type: 'elf', def: CONFIG.ENEMIES.elf, uid: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, hp: 1, maxHp: 1, yaw: 0, phase: 0, flash: 0, freeze: 0, attack: 0, lunge: 0, state: 0, timer: 0, dx: 0, dz: 1, size: 1, stomped: 0, run: 0, lag: 0, lagV: 0, bow: 0, bowV: 0 }));
+let nextUid = 1, aliveCount = 0;
+const shots = Array.from({ length: CONFIG.FX.projectiles }, () => ({ life: 0, kind: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dmg: 0, target: null, uid: 0, size: 1, spin: 0 }));
+const specials = Array.from({ length: 26 }, () => ({ life: 0, b: 'pierce', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dmg: 0, target: null, uid: 0, hits: new Map(), n: 0, t: 0, phase: 0, group: null }));
+const coins = Array.from({ length: CONFIG.FX.coins }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }));
+const particles = Array.from({ length: CONFIG.FX.particles }, () => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0.2, g: 14, r: 1, gr: 1, b: 1 }));
+const puddles = Array.from({ length: 40 }, () => ({ life: 0, x: 0, z: 0, r: 1 }));
+const rings = Array.from({ length: 12 }, () => ({ life: 0, max: 1, radius: 1, mesh: null }));
+const bolts = Array.from({ length: 48 }, () => ({ life: 0, a: new THREE.Vector3(), b: new THREE.Vector3() }));
+const popups = Array.from({ length: 50 }, () => ({ life: 0, x: 0, y: 0, z: 0, text: '', color: '#fff', size: 20 }));
+const guards = Array.from({ length: 3 }, () => ({ active: false, x: 0, z: 0, yaw: 0, fire: 0, phase: 0, root: null }));
+const NUMBERS = Array.from({ length: 1000 }, (_, i) => String(i));
+let particleAt = 0, popupAt = 0, puddleAt = 0, ringAt = 0, boltAt = 0;
+
+const cashGeo = mergeGeometries([prim(BOX, 0x3fbf62, 0, 0, 0, 0, 0, 0, 0.42, 0.05, 0.8), prim(BOX, 0xd8ffd0, 0, 0, 0, 0, 0, 0, 0.2, 0.07, 0.26)]);
+const giftGeo = mergeGeometries([prim(BOX, 0xffffff, 0, 0, 0, 0, 0, 0, 0.5, 0.5, 0.5), prim(BOX, 0xffd23c, 0, 0, 0, 0, 0, 0, 0.13, 0.52, 0.52), prim(BOX, 0xffd23c, 0, 0, 0, 0, 0, 0, 0.52, 0.52, 0.13), prim(BALL, 0xffd23c, 0, 0.3, 0, 0, 0, 0, 0.12, 0.09, 0.12)]);
+const glowPoly = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0x554433 });
+let cashMesh, giftMesh, coinMesh, particleMesh, puddleMesh, blobMesh, boltMesh;
+const specialMaterial = new THREE.SpriteMaterial({ transparent: true });
+const SPECIAL_LOOK = {
+  pierce:          { color: 0xffd23c, geo: new THREE.ConeGeometry(0.28, 2.6, 6).rotateX(Math.PI / 2) },
+  explode:         { color: 0xff5a2a, geo: new THREE.SphereGeometry(0.62, 10, 8) },
+  homing:          { color: 0xff4fa3, geo: new THREE.CapsuleGeometry(0.26, 0.9, 3, 8).rotateX(Math.PI / 2) },
+  boomerang:       { color: 0x54d67a, geo: new THREE.TorusGeometry(0.85, 0.2, 6, 14, Math.PI * 1.1).rotateX(Math.PI / 2) },
+  orbit:           { color: 0xb07aff, geo: new THREE.TorusGeometry(0.75, 0.1, 6, 20) },
+  chain_lightning: { color: 0x5ae6ff, geo: new THREE.OctahedronGeometry(0.55) },
+  freeze:          { color: 0xaee8ff, geo: new THREE.IcosahedronGeometry(0.66) },
+  bounce:          { color: 0xff9f1c, geo: new THREE.TorusGeometry(0.6, 0.24, 8, 16) },
+};
+function buildEntities() {
+  const giftParts = [{ geometry: giftGeo.clone().scale(2.6, 2.6, 2.6).translate(0, 0.68, 0), material: glowPoly, matrix: new THREE.Matrix4() }];
+  setEnemyModel('gift', giftParts);
+  cashMesh = makePool(cashGeo, glowPoly, shots.length); giftMesh = makePool(giftGeo, glowPoly, shots.length);
+  coinMesh = makePool(new THREE.CylinderGeometry(0.3, 0.3, 0.08, 10).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xffc21a, emissive: 0x9a6500 }), coins.length);
+  particleMesh = makePool(BOX, new THREE.MeshBasicMaterial(), particles.length);
+  puddleMesh = makePool(new THREE.CircleGeometry(1, 18).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x7cc8ff, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.62, depthWrite: false }), puddles.length);
+  blobMesh = makePool(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x1a1440, transparent: true, opacity: 0.34, depthWrite: false }), enemies.length + guards.length);
+  boltMesh = makePool(new THREE.BoxGeometry(0.13, 0.13, 1), new THREE.MeshBasicMaterial({ color: 0x9ff4ff }), bolts.length);
+  scene.add(cashMesh, giftMesh, coinMesh, particleMesh, puddleMesh, blobMesh, boltMesh);
+  const ringGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
+  for (const r of rings) {
+    r.mesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    r.mesh.visible = false; scene.add(r.mesh);
+  }
+  for (const s of specials) {
+    s.group = new THREE.Group(); s.mesh = new THREE.Mesh(SPECIAL_LOOK.pierce.geo, new THREE.MeshLambertMaterial());
+    const sprite = new THREE.Sprite(specialMaterial); sprite.scale.setScalar(1.25); sprite.position.y = 0.75;
+    s.group.add(s.mesh, sprite); s.group.visible = false; scene.add(s.group);
+  }
+  const navy = 0x24408c, guardGeo = mergeGeometries([
+    prim(BOX, navy, 0, 1.25, 0, 0, 0, 0, 0.85, 0.95, 0.5), prim(BOX, 0x18203c, -0.2, 0.4, 0, 0, 0, 0, 0.3, 0.8, 0.36), prim(BOX, 0x18203c, 0.2, 0.4, 0, 0, 0, 0, 0.3, 0.8, 0.36),
+    prim(BALL, 0xc98a5a, 0, 2.02, 0, 0, 0, 0, 0.34, 0.36, 0.34), prim(BOX, 0x2a1512, 0, 1.94, 0.33, 0, 0, 0, 0.32, 0.09, 0.08), prim(CYL, navy, 0, 2.36, 0, 0, 0, 0, 0.4, 0.2, 0.4), prim(BOX, 0x101528, 0, 2.27, 0.38, 0.2, 0, 0, 0.5, 0.05, 0.3),
+    prim(BALL, 0xffd23c, -0.22, 1.45, 0.27, 0, 0, 0, 0.1, 0.1, 0.05), prim(BOX, navy, -0.55, 1.35, 0.15, -0.7, 0, 0, 0.22, 0.75, 0.24), prim(BOX, navy, 0.55, 1.35, 0.15, -0.7, 0, 0, 0.22, 0.75, 0.24), prim(BALL, 0xffffff, 0, 1.18, 0.02, 0, 0, 0, 0.5, 0.4, 0.42)]);
+  for (const g of guards) { g.pose = newPose(); g.root = new THREE.Mesh(guardGeo, hookFlex(lowPoly.clone(), 'guard', BUILTIN_RIGS.guard, 2.46, g.pose, bodyVertex)); g.root.frustumCulled = false; g.root.visible = false; scene.add(g.root); }
+}
+
+/* ---- Effects ---- */
+function burst(x, y, z, n, color, speed, size, gravity = 14) {
+  _c.set(color);
+  for (let i = 0; i < n; i++) {
+    const p = particles[particleAt = (particleAt + 1) % particles.length], a = rand(TAU), up = rand(0.2, 1);
+    p.x = x; p.y = y; p.z = z; p.vx = Math.sin(a) * speed * rand(0.3, 1); p.vz = Math.cos(a) * speed * rand(0.3, 1); p.vy = up * speed;
+    p.life = p.max = rand(0.35, 0.8); p.size = size * rand(0.6, 1.3); p.g = gravity; p.r = _c.r; p.gr = _c.g; p.b = _c.b;
+  }
+}
+function popup(x, y, z, text, color, size) {
+  const p = popups[popupAt = (popupAt + 1) % popups.length];
+  p.x = x + rand(-0.4, 0.4); p.y = y; p.z = z; p.text = text; p.color = color; p.size = size; p.life = 0.85;
+}
+function ring(x, z, radius, color, time, y = 0.15) {
+  const r = rings[ringAt = (ringAt + 1) % rings.length];
+  r.radius = radius; r.life = r.max = time; r.mesh.position.set(x, y, z); r.mesh.material.color.set(color); r.mesh.visible = true;
+}
+function shake(amount) { game.trauma = Math.min(1, game.trauma + amount * CONFIG.FX.shake); }
+function hitstop(t) { game.hitstop = Math.max(game.hitstop, t); }
+function slowmo(scale, time) { game.slowScale = scale; game.slow = time; }
+function lightning(ax, ay, az, bx, by, bz) {
+  _v.set(ax, ay, az);
+  for (let i = 1; i <= 4; i++) {
+    const b = bolts[boltAt = (boltAt + 1) % bolts.length], t = i / 4, j = i < 4 ? 0.8 : 0;
+    b.a.copy(_v); _v.set(ax + (bx - ax) * t + rand(-j, j), ay + (by - ay) * t + rand(-j, j), az + (bz - az) * t + rand(-j, j)); b.b.copy(_v); b.life = 0.22;
+  }
+}
+function dropCoins(x, y, z, n) {
+  for (const c of coins) {
+    if (n <= 0) return;
+    if (c.life > 0) continue;
+    const a = rand(TAU), s = rand(2, 6);
+    c.x = x; c.y = y; c.z = z; c.vx = Math.sin(a) * s; c.vz = Math.cos(a) * s; c.vy = rand(5, 9); c.life = 16; n--;
+  }
+  game.coins += n; // pool exhausted: pay the rest straight into the wallet
+}
+
+// Springy follow-through: the upper body chases its target and overshoots.
+function flop(o, lag, bow, dt) {
+  o.lagV += ((clamp(lag, -0.22, 0.22) - o.lag) * 150 - o.lagV * 8) * dt; o.lag += o.lagV * dt;
+  o.bowV += ((clamp(bow, -0.7, 0.9) - o.bow) * 150 - o.bowV * 9) * dt; o.bow += o.bowV * dt;
+}
+
+/* ---- Enemies ---- */
+function spawnEnemy(type, x, z) {
+  const e = enemies.find(o => !o.active);
+  if (!e) return null;
+  const def = CONFIG.ENEMIES[type], W = CONFIG.WAVES, growth = (1 + (wave.n - 1) * W.hpGrowth) * Math.pow(W.hpCompound, wave.n - 1);
+  e.active = true; e.type = type; e.def = def; e.uid = nextUid++; e.x = x; e.z = z; e.y = 0; e.vx = e.vy = e.vz = e.kx = e.kz = 0;
+  e.hp = e.maxHp = def.hp * (type === 'gift' ? 1 : growth); e.phase = rand(TAU); e.flash = e.freeze = e.lunge = 0; e.attack = rand(0.2, 0.6);
+  e.state = 0; e.timer = type === 'santa' ? 2.5 : type === 'gift' ? def.fuse : rand(0.4, 1.4); e.size = type === 'elf' ? rand(0.88, 1.15) : 1; e.stomped = 0;
+  e.run = e.lag = e.lagV = e.bow = e.bowV = 0; e.yaw = Math.atan2(-x, -z); aliveCount++;
+  return e;
+}
+const scoreMult = () => chaos.active.length > 1 ? CONFIG.CHAOS.stackMult : chaos.on.surge ? CONFIG.CHAOS.surgeMult : 1;
+const midY = e => e.y + (e.type === 'santa' ? 3.4 : e.type === 'gift' ? 0.7 : 1.3);
+function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
+  if (!e.active) return;
+  e.hp -= dmg; e.flash = 1; e.lagV += rand(-1.6, 1.6); e.bowV -= Math.min(7, 1.5 + dmg * 0.06);
+  const resist = e.type === 'santa' ? 0.07 : e.type === 'snowman' ? 0.4 : 1;
+  const lift = chaos.on.gravity ? 1.8 : 1;
+  e.kx += dirX * knock * resist * lift; e.kz += dirZ * knock * resist * lift;
+  if (knock > 9 && resist > 0.1) e.vy = Math.max(e.vy, knock * 0.45 * resist);
+  popup(e.x, midY(e) + 1.1, e.z, NUMBERS[clamp(Math.round(dmg), 1, 999)], color, dmg > 45 ? 34 : 21);
+  burst(e.x, midY(e), e.z, dmg > 45 ? 7 : 3, e.type === 'snowman' ? 0xffffff : e.type === 'reindeer' ? 0xe8602a : 0xffd23c, 5, 0.16);
+  hero.ult = Math.min(100, hero.ult + dmg * 0.012);
+  sfx('hit');
+  if (dmg > 45) { hitstop(0.035); shake(0.14); }
+  if (e.hp <= 0) killEnemy(e);
+}
+const SOLD = ['SOLD!', 'BOUGHT!', 'MINE NOW!', 'ACQUIRED!', 'NO REFUNDS!', 'PAID IN CASH!'];
+function killEnemy(e) {
+  if (!e.active) return;
+  e.active = false; aliveCount--;
+  const d = e.def, gain = d.score * scoreMult();
+  game.score += gain; hero.ult = Math.min(100, hero.ult + d.ult);
+  if (e.type === 'gift') { explodeGift(e, true); return; }
+  stats.kills++;
+  popup(e.x, midY(e) + 1.9, e.z, Math.random() < 0.4 ? pick(SOLD) : '+' + gain, '#ffc93c', e.type === 'santa' ? 56 : 25);
+  burst(e.x, midY(e), e.z, 12, pick([0x54d67a, 0xffd23c, 0xff4f6a]), 8, 0.24);
+  dropCoins(e.x, midY(e), e.z, d.coins);
+  sfx('sold');
+  if (e.type === 'snowman') addPuddle(e.x, e.z, 2.3);
+  for (let i = 0; i < (e.type === 'santa' ? 8 : 1); i++) hangOrnament(e);
+  if (e.type === 'santa') {
+    slowmo(0.18, 1.5); shake(1); sfx('boom'); ring(e.x, e.z, 20, 0xffc93c, 1.2); ring(e.x, e.z, 13, 0xd42bd0, 0.8);
+    burst(e.x, 4, e.z, 90, 0xffd23c, 17, 0.4); announce('Santa: acquired', 'He is your regional manager now');
+    for (const g of enemies) if (g.active && g.type === 'gift') killEnemy(g);
+  } else hitstop(0.018);
+}
+function explodeGift(e, byPlayer) {
+  const R = e.def.blast;
+  ring(e.x, e.z, R, byPlayer ? 0xffc93c : 0xff2ad0, 0.4); burst(e.x, 1, e.z, 22, byPlayer ? 0xffc93c : 0xff2ad0, 12, 0.3); shake(0.35); sfx('boom', 0.12);
+  if (byPlayer) { blast(e.x, e.z, R + 1, 55, 13); return; }
+  if (Math.hypot(e.x, e.z) < R + CONFIG.ARENA.treeRadius) hurtTree(e.def.dmg, 'gift');
+  const d = Math.hypot(hero.x - e.x, hero.z - e.z);
+  if (d < R) bumpHero((hero.x - e.x) / (d || 1), (hero.z - e.z) / (d || 1), 20);
+}
+function blast(x, z, radius, dmg, knock, freeze = 0, color = '#ffd98a') {
+  for (const e of enemies) {
+    if (!e.active) continue;
+    const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz);
+    if (d > radius + e.def.radius) continue;
+    if (freeze) e.freeze = Math.max(e.freeze, e.type === 'santa' ? freeze * 0.35 : freeze);
+    damageEnemy(e, dmg * (1 - 0.35 * d / radius), dx / (d || 1), dz / (d || 1), knock, color);
+  }
+}
+function nearestEnemy(x, z, range, skip) {
+  let best = null, bestD = range * range;
+  for (const e of enemies) {
+    if (!e.active || e === skip || skip?.hits?.has(e.uid)) continue;
+    const d = (e.x - x) ** 2 + (e.z - z) ** 2; if (d < bestD) { bestD = d; best = e; }
+  }
+  return best;
+}
+function hangOrnament(e) {
+  let o;
+  if (ornaments.length < CONFIG.ORNAMENT.max) { o = { spot: freeSpots.pop(), sx: 0, sy: 0, sz: 0, t: 0, size: 1, dirty: true }; ornaments.push(o); } else o = pick(ornaments);
+  const s = Math.sin(tree.yaw), c = Math.cos(tree.yaw); o.sx = c * e.x - s * e.z; o.sy = midY(e); o.sz = s * e.x + c * e.z; // world to tree space
+  o.t = 0; o.size = e.type === 'santa' ? 0.55 : rand(0.27, 0.4); o.dirty = true;
+  const colors = { elf: [0x35d45a, 0xff3b4f], snowman: [0xffffff, 0x6cc6ff], reindeer: [0xffb21a, 0xff6a2a], santa: [0xff2ad0, 0x35e0ff] }[e.type];
+  ornamentMesh.setColorAt(ornaments.indexOf(o), _c.set(pick(colors))); ornamentMesh.instanceColor.needsUpdate = true;
+  if (++stats.hung > CONFIG.ORNAMENT.max) return; // a full tree still swaps ornaments, but the buffs stop
+  if (stats.hung % 2) { tree.maxHp += CONFIG.ORNAMENT.hp * 2; tree.hp += CONFIG.ORNAMENT.hp * 2; } else mods.fire += CONFIG.ORNAMENT.fire * 2;
+}
+function addPuddle(x, z, r) { const p = puddles[puddleAt = (puddleAt + 1) % puddles.length]; p.x = x; p.z = z; p.r = r; p.life = 9; }
+
+/* ---- Tree and hero ---- */
+function hurtTree(base, source) {
+  if (game.state !== 'play' || game.dying > 0) return;
+  const dmg = Math.round(base * (1 + (wave.n - 1) * CONFIG.WAVES.dmgGrowth));
+  tree.hp -= dmg; tree.shake = Math.min(1, tree.shake + 0.35); tree.sqz = 1;
+  for (const id of chaos.active.length ? chaos.active : ['none']) stats.hurt[id] = (stats.hurt[id] || 0) + dmg;
+  popup(0, 6, 0, '-' + Math.round(dmg), '#ff5a6a', source === 'elf' ? 22 : 34);
+  burst(rand(-2, 2), 4, rand(-2, 2), 5, 0x2f9a3f, 5, 0.22);
+  ui.hurt = Math.min(0.75, ui.hurt + 0.12 + dmg * 0.015); shake(0.05 + dmg * 0.012); sfx('thud', 0.12);
+  if (tree.hp <= 0) { tree.hp = 0; game.dying = 1.5; slowmo(0.2, 1.4); shake(1); sfx('boom'); sfx('over'); announce('Bankrupt!', 'The tree has filed for Chapter 11'); burst(0, 6, 0, 120, 0x2f9a3f, 18, 0.4); }
+}
+function bumpHero(dx, dz, force) {
+  if (hero.safe > 0 || hero.dash > 0) return;
+  hero.vx = dx * force; hero.vz = dz * force; hero.stun = 0.28; hero.safe = 1.1; hero.punch = 1; hero.vy = 5;
+  const lost = Math.min(game.coins, 3); game.coins -= lost; dropCoins(hero.x, 2, hero.z, lost);
+  popup(hero.x, 4, hero.z, lost ? '-' + lost + ' coins' : 'OI!', '#ff8a8a', 24); shake(0.3); sfx('thud');
+}
+function dash() {
+  if (game.state !== 'play' || game.paused || hero.dashCd > 0 || hero.stun > 0) return;
+  readMove();
+  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), still = !steer.x && !steer.y;
+  hero.dashX = still ? hero.aimX : s * steer.y - c * steer.x; hero.dashZ = still ? hero.aimZ : c * steer.y + s * steer.x;
+  const l = Math.hypot(hero.dashX, hero.dashZ) || 1; hero.dashX /= l; hero.dashZ /= l;
+  hero.dash = CONFIG.HERO.dashTime; hero.dashCd = CONFIG.HERO.dashCooldown; cam.kick = Math.max(cam.kick, 0.25);
+  burst(hero.x, 0.4, hero.z, 12, 0xffffff, 6, 0.28, 5); sfx('dash');
+}
+function gangsterEntry() {
+  if (game.state !== 'play' || game.paused || hero.ult < 100 || game.dying > 0) return;
+  hero.spin = 1; hero.safe = 2; hero.stun = 0; cam.kick = 1;
+  slowmo(CONFIG.ULT.slowmo, CONFIG.ULT.slowTime); shake(0.9); sfx('ult');
+  announce('Gangster Entry', 'Bhai has entered the chat');
+  $('bars').classList.add('on');
+  for (let i = 0; i < 3; i++) ring(hero.x, hero.z, CONFIG.ULT.radius * (1 - i * 0.2), i ? 0xffe9a8 : 0xffc21a, 0.6 + i * 0.12, 0.3 + i * 0.7);
+  for (let i = 0; i < 90; i++) burst(hero.x + rand(-9, 9), rand(6, 13), hero.z + rand(-9, 9), 1, i % 3 ? 0x54d67a : 0xffd23c, 4, 0.42, 7);
+  blast(hero.x, hero.z, CONFIG.ULT.radius, CONFIG.ULT.damage * (1 + (wave.n - 1) * 0.1), 24, 0, '#ffc93c');
+  hero.ult = 0; // spent last, so its own kills do not refill it
+}
+
+/* ---- Projectiles ---- */
+function fireShot(x, y, z, target, dmg, spread, kind) {
+  const s = shots.find(o => o.life <= 0);
+  if (!s) return;
+  const sp = CONFIG.GUN.speed * (chaos.on.gravity ? 0.7 : 1), t = Math.hypot(target.x - x, target.z - z) / sp;
+  const dx = target.x + (target.vx + target.kx) * t - x, dz = target.z + (target.vz + target.kz) * t - z, a = Math.atan2(dx, dz) + spread, l = Math.hypot(dx, dz) || 1;
+  s.life = 1.25; s.kind = kind; s.x = x; s.y = y; s.z = z; s.vx = Math.sin(a) * sp; s.vz = Math.cos(a) * sp; s.vy = (midY(target) - y) / (l / sp) + (kind ? 1 : 0);
+  s.dmg = dmg; s.target = target; s.uid = target.uid; s.size = hero.scale * (0.85 + mods.damage * 0.2); s.spin = rand(TAU);
+}
+function aimTarget() {
+  const cone = Math.cos(CONFIG.GUN.coneDeg * Math.PI / 180), range = CONFIG.GUN.range;
+  let best = null, bestScore = 1e9;
+  for (const e of enemies) {
+    if (!e.active) continue;
+    const dx = e.x - hero.x, dz = e.z - hero.z, d = Math.hypot(dx, dz), dot = (dx * hero.aimX + dz * hero.aimZ) / (d || 1);
+    if (d > range || (dot < cone && d > CONFIG.GUN.closeRange)) continue;
+    const score = d * (1.6 - dot * 0.6); if (score < bestScore) { bestScore = score; best = e; }
+  }
+  return best;
+}
+
+/* ============================================================ SPAWNER / WAVES */
+const wave = { n: 0, phase: 'fight', queue: [], timer: 0, gates: [], boss: null, shop: 0, chosen: false };
+const GATES = [0.5, 4.5, 8.5, 12.5].map(i => i / 16 * TAU);
+function startWave(n) {
+  const W = CONFIG.WAVES, count = Math.min(W.max, W.base + n * W.perWave), boss = n % W.bossEvery === 0;
+  wave.n = n; wave.phase = 'fight'; wave.boss = null; wave.timer = 0.2; $('shop').hidden = true;
+  wave.queue = [];
+  for (let i = 0; i < count * (boss ? 0.7 : 1); i++) {
+    const r = Math.random(), deer = n >= 2 ? Math.min(0.28, 0.08 + n * 0.035) : 0, snow = n >= 2 ? Math.min(0.26, 0.1 + n * 0.025) : 0.1;
+    wave.queue.push(r < deer ? 'reindeer' : r < deer + snow ? 'snowman' : 'elf');
+  }
+  wave.gates = n === 1 ? [0.75, -0.75] : shuffle([...GATES]).slice(0, Math.min(4, 1 + Math.ceil(n / 2)));
+  if (boss) { wave.queue.splice(4, 0, 'santa'); announce('Uncanny Santa', 'He knows you were sleeping. He never sleeps.'); sfx('boss'); shake(0.6); }
+  else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); }
+}
+const WAVE_LINES = ['They brought their own fingers', 'Everything must go. Especially them.', 'The slop is restocking', 'Hostile takeover in progress', 'Terms and conditions are attacking', 'Now with 20% more antlers'];
+function updateWaves(dt) {
+  if (wave.phase === 'shop') {
+    wave.shop -= dt;
+    if (wave.shop <= 0) { if (!wave.chosen) choosePower(Math.random() * 3 | 0); startWave(wave.n + 1); }
+    return;
+  }
+  wave.timer -= dt;
+  if (wave.queue.length && wave.timer <= 0 && aliveCount < CONFIG.MAX_ENEMIES) {
+    const W = CONFIG.WAVES, type = wave.queue.shift(), all = chaos.on.allsides;
+    const a = all ? rand(TAU) : pick(wave.gates) + rand(-0.16, 0.16), r = wave.n === 1 ? CONFIG.ARENA.firstSpawnRadius : CONFIG.ARENA.spawnRadius - (all ? 9 : 0);
+    const e = spawnEnemy(type, Math.sin(a) * r, Math.cos(a) * r);
+    if (type === 'santa') wave.boss = e;
+    if (all || wave.n === 1) burst(e.x, 0.5, e.z, 10, 0xffffff, 6, 0.3);
+    wave.timer = Math.max(W.minInterval, W.interval - wave.n * W.intervalStep) * (all ? 0.6 : 1) * (wave.n === 1 && wave.queue.length > 9 ? 0.4 : 1);
+  }
+  if (!wave.queue.length && aliveCount === 0 && !(game.dying > 0)) openShop();
+}
+const POWERS = [
+  { ico: '🧲', name: 'Gold chain magnet', text: 'Coins fly to you from twice as far', apply: () => { mods.magnet *= 2; } },
+  { ico: '👛', name: 'Bigger wallet', text: 'Every throw hits 30% harder', apply: () => { mods.damage *= 1.3; } },
+  { ico: '🤲', name: 'Double throw', text: 'One more projectile per throw', apply: () => { mods.shots++; } },
+  { ico: '👮', name: 'Mall security', text: 'A guard patrols the tree and throws donuts', can: () => mods.guards < guards.length, apply: hireGuard },
+  { ico: '☕', name: 'Cutting chai', text: 'Throw 20% faster', apply: () => { mods.fire += 0.2; } },
+  { ico: '👞', name: 'Italian shoes', text: 'Run 12% faster', apply: () => { mods.speed *= 1.12; } },
+  { ico: '📜', name: 'Tree insurance', text: 'Heal the tree by 60 and raise max HP by 20', apply: () => { tree.maxHp += 20; tree.hp = Math.min(tree.maxHp, tree.hp + 60); } },
+];
+let offers = [];
+function openShop() {
+  wave.phase = 'shop'; wave.shop = CONFIG.WAVES.shopTime; wave.chosen = false; wave.boss = null;
+  tree.hp = Math.min(tree.maxHp, tree.hp + CONFIG.TREE.regenPerShop);
+  offers = shuffle(POWERS.filter(p => !p.can || p.can())).slice(0, 3);
+  $('cards').replaceChildren(...offers.map((p, i) => {
+    const b = document.createElement('button'); b.className = 'card';
+    b.innerHTML = `<div class="ico">${p.ico}</div><b>${p.name}</b><span>${p.text}</span><kbd>${i + 1}</kbd>`; // static strings from POWERS only
+    b.onclick = () => choosePower(i); return b;
+  }));
+  $('cards').hidden = false; $('shop').hidden = false; sfx('buy');
+}
+function choosePower(i) {
+  if (game.state !== 'play' || game.paused || wave.phase !== 'shop' || wave.chosen || !offers[i]) return;
+  wave.chosen = true; wave.shop = Math.min(wave.shop, 2.2); offers[i].apply(); $('cards').hidden = true;
+  announce(offers[i].name, 'Put it on the card'); sfx('buy'); burst(hero.x, 3, hero.z, 30, 0xffd23c, 9, 0.28);
+}
+function hireGuard() {
+  const g = guards[mods.guards++];
+  g.active = true; g.phase = mods.guards * TAU / 3; g.fire = 0.5; g.root.visible = true;
+}
+
+/* ============================================================ CHAOS */
+const CHAOS_EVENTS = {
+  gravity:  { name: 'Low gravity sale', text: 'Prices and people are floating' },
+  blackout: { name: 'Blackout', text: 'Somebody did not pay the bill' },
+  surge:    { name: 'Surge pricing', text: 'Double score, double panic' },
+  allsides: { name: 'Everyone is invited', text: 'They come from all sides' },
+  slippery: { name: 'Freshly mopped floor', text: 'The sign was AI generated too' },
+  giant:    { name: 'Big boss energy', text: 'Bhai is now a landmark' },
+  disco:    { name: 'Mandatory disco', text: 'They must dance. It is policy.' },
+};
+const CHAOS_IDS = Object.keys(CHAOS_EVENTS);
+const chaos = { active: [], on: {}, last: [], timer: 0, left: 0 };
+function updateChaos(dt) {
+  if (chaos.active.length) { chaos.left -= dt; if (chaos.left <= 0) endChaos(); }
+  if (wave.phase !== 'fight') return;
+  chaos.timer -= dt;
+  if (chaos.timer > 0 || chaos.active.length) return;
+  const C = CONFIG.CHAOS, options = shuffle(CHAOS_IDS.filter(id => !chaos.last.includes(id))), stacked = Math.random() < C.stackChance;
+  startChaos(options.slice(0, stacked ? 2 : 1));
+  chaos.timer = rand(C.minGap, C.maxGap);
+}
+function startChaos(ids) {
+  chaos.active = ids; chaos.last = ids; chaos.left = CONFIG.CHAOS.duration;
+  for (const id of ids) chaos.on[id] = true;
+  const E = CHAOS_EVENTS;
+  if (ids.length > 1) announce('Chaos mode ×3', E[ids[0]].name + ' + ' + E[ids[1]].name); else announce(E[ids[0]].name, E[ids[0]].text);
+  shake(0.4); sfx('chaos');
+}
+function endChaos() { chaos.active = []; for (const id of CHAOS_IDS) chaos.on[id] = false; }
+
+/* ============================================================ BUY-ORDER */
+const BANK = [ // emoji, label, damage, behavior, cooldown, quip
+  ['🖥️', 'a golden RTX 5090', 70, 'chain_lightning', 4, 'Runs Crysis. Runs elves over.'], ['🍲', 'a pot of angry biryani', 45, 'explode', 3, 'Extra spicy, zero survivors.'],
+  ['🥟', 'one thousand momos', 18, 'bounce', 1, 'Steamed and fully weaponised.'], ['🐐', 'a goat with a law degree', 50, 'pierce', 3, 'Objection! Sustained! Headbutt!'],
+  ['🛺', 'a turbo auto rickshaw', 60, 'pierce', 4, 'Meter is broken, boss.'], ['🧊', 'the entire Arctic', 40, 'freeze', 4, 'Slightly used, still cold.'],
+  ['🩴', "grandma's flying slipper", 55, 'boomerang', 2, 'It always comes back.'], ['🦆', 'a duck with a grudge', 30, 'homing', 1, 'Quack means goodbye.'],
+  ['📎', 'a haunted office printer', 48, 'explode', 3, 'PC load letter. Boom.'], ['🍍', 'pineapple pizza', 35, 'boomerang', 2, 'Everyone sent it back.'],
+  ['🪩', 'a disco ball with Wi-Fi', 24, 'orbit', 6, 'Five bars, all bangers.'], ['🎺', 'a full wedding band', 32, 'chain_lightning', 2, 'They only know one song.'],
+  ['🥥', 'a coconut subscription', 34, 'bounce', 2, 'Cancel anytime. You cannot.'], ['🚀', 'a budget space program', 78, 'homing', 6, 'Launched under budget.'],
+  ['🧦', 'a single wet sock', 12, 'freeze', 1, 'Emotional damage only.'], ['🐟', 'a fish with confidence', 28, 'boomerang', 1, 'Slaps with purpose.'],
+  ['🎹', 'a falling grand piano', 80, 'explode', 7, 'B flat. Very flat.'], ['🌶️', "the devil's chutney", 42, 'explode', 2, 'Milk will not help.'],
+  ['🧾', 'a surprise tax audit', 65, 'chain_lightning', 5, 'Nobody escapes this one.'], ['🐝', 'free range bees', 14, 'homing', 1, 'Locally sourced violence.'],
+  ['🍩', 'a donut the size of Delhi', 38, 'bounce', 2, 'Rolls through traffic.'], ['❄️', 'an industrial AC on 16', 30, 'freeze', 3, 'Dad is furious.'],
+  ['🛒', 'a shopping cart, bad wheel', 44, 'bounce', 3, 'Steers itself, badly.'], ['📺', 'an unskippable ad', 25, 'orbit', 5, 'Closes in five seconds.'],
+  ['🪑', 'a throne with cup holders', 58, 'explode', 4, 'Sit down. All of you.'], ['🐈', 'a cat that owns land', 36, 'homing', 2, 'The rent is due.'],
+  ['🥁', 'a dhol at 6 in the morning', 40, 'chain_lightning', 3, 'The neighbours have surrendered.'], ['🗡️', 'a sword from a mall kiosk', 46, 'pierce', 2, 'Decorative. Mostly.'],
+  ['🪐', 'a second hand planet', 72, 'orbit', 8, 'One previous owner.'], ['🧄', 'aggressive garlic bread', 22, 'pierce', 1, 'Kills vampires and dates.'],
+].map(([emoji, label, damage, behavior, cooldown, quip]) => ({ emoji, label, damage, behavior, cooldown, quip }));
+const EMOJI_WORDS = [[/gpu|rtx|computer|laptop|pc\b|server/, '🖥️'], [/cat|kitten/, '🐈'], [/goat|sheep/, '🐐'], [/dog|puppy/, '🐕'], [/car|truck|lambo|taxi/, '🚗'], [/phone|iphone/, '📱'], [/pizza/, '🍕'], [/burger/, '🍔'], [/tea|chai|coffee/, '☕'], [/sword|knife|blade/, '🗡️'], [/rocket|missile|space/, '🚀'],
+  [/ice|snow|cold|frozen/, '🧊'], [/fire|flame|hot|lava/, '🔥'], [/gold|money|cash|rich/, '💰'], [/fish|shark|whale/, '🦈'], [/chicken|hen/, '🐔'], [/shoe|slipper|boot/, '👞'], [/house|castle|palace|mansion/, '🏰'], [/dragon|dino/, '🐉'], [/duck|goose/, '🦆'], [/samosa|momo|dumpling/, '🥟'], [/banana/, '🍌'], [/bomb|tnt|explo/, '💣'], [/guitar|music|drum/, '🎸'], [/cake|sweet|dessert|jamun/, '🍰']];
+const BEHAVIOR_WORDS = [[/ice|snow|cold|frozen|freez/, 'freeze'], [/bomb|fire|explo|lava|tnt|spicy/, 'explode'], [/electric|gpu|rtx|thunder|lightning|laser|server|computer/, 'chain_lightning'], [/ball|rubber|bounc|jump/, 'bounce'], [/sword|spear|train|car\b|truck|arrow/, 'pierce'], [/rocket|missile|cat|dog|bee|drone/, 'homing'], [/planet|moon|ring|halo|satellite/, 'orbit'], [/slipper|boomerang|ex\b|refund/, 'boomerang']];
+const QUIP_A = ['Paid in full.', 'Slightly used.', 'No refunds.', 'Limited edition.', 'Imported.', 'Zero percent EMI.', 'Ethically stolen.', 'Seen on TV.'];
+const QUIP_B = ['Very shiny.', 'Bhai approved.', 'Still under warranty.', 'Smells expensive.', 'Handle with violence.', 'Batteries sold separately.', 'Elves hate it.', 'Totally legal.'];
+const hash = text => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return (h ^ h >>> 13) >>> 0; };
+const cleanText = (value, max) => String(value ?? '').replace(/<[^>]*>/g, '').replace(/[<>&"`\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+const lookup = (table, text) => table.find(([re]) => re.test(text))?.[1];
+function offlineItem(text) {
+  const key = text.toLowerCase(), banked = BANK.find(b => b.label.toLowerCase() === key);
+  if (banked) return { ...banked };
+  const h = hash(key), cooldown = 1 + (h >>> 3) % 6;
+  return {
+    emoji: lookup(EMOJI_WORDS, key) || BANK[h % BANK.length].emoji, label: text, cooldown, damage: clamp(16 + cooldown * 9 + (h >>> 9) % 14, 10, 80),
+    behavior: lookup(BEHAVIOR_WORDS, key) || BEHAVIORS[(h >>> 14) % 8], quip: QUIP_A[(h >>> 17) % 8] + ' ' + QUIP_B[(h >>> 21) % 8],
+  };
+}
+// Trust nothing that came over the network: every field is typed, clamped and stripped.
+function validateItem(raw, text) {
+  const safe = offlineItem(text);
+  if (!raw || typeof raw !== 'object') return safe;
+  const num = (v, a, b, d) => v !== null && v !== '' && Number.isFinite(Number(v)) ? clamp(Math.round(Number(v)), a, b) : d;
+  return {
+    emoji: cleanText(raw.emoji, 16).match(/\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*/u)?.[0] || safe.emoji,
+    label: cleanText(raw.label, 40) || safe.label, damage: num(raw.damage, 10, 80, safe.damage), cooldown: num(raw.cooldown, 1, 8, safe.cooldown),
+    behavior: BEHAVIORS.includes(raw.behavior) ? raw.behavior : safe.behavior, quip: cleanText(raw.quip, 60).split(' ').slice(0, 6).join(' ') || safe.quip,
+  };
+}
+async function resolveOrder(text) {
+  if (!CONFIG.PROXY_URL) return offlineItem(text);
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), CONFIG.PROXY_TIMEOUT * 1000);
+  try {
+    const res = await fetch(CONFIG.PROXY_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order: text }), signal: abort.signal });
+    return validateItem(res.ok ? await res.json() : null, text);
+  } catch { return offlineItem(text); } finally { clearTimeout(timer); }
+}
+const weapon = { item: null, left: 0, cd: 0 };
+let buyTicket = 0;
+const orderCost = () => CONFIG.BUY.cost + stats.orders.length * CONFIG.BUY.costStep;
+function openBuy() {
+  if (game.state !== 'play' || game.paused || game.dying > 0) return;
+  game.paused = true; input.keys.clear();
+  if (input.locked) document.exitPointerLock();
+  const poor = game.coins < orderCost();
+  $('buyNote').textContent = poor ? `Delivery costs ${orderCost()} coins and you have ${game.coins}. Go collect some.` : `Type anything. It becomes a weapon. Delivery costs ${orderCost()} coins.`;
+  $('chips').replaceChildren(...shuffle([...BANK]).slice(0, 6).map(b => { const c = document.createElement('button'); c.type = 'button'; c.textContent = b.emoji + ' ' + b.label; c.onclick = () => submitOrder(b.label, false); return c; }));
+  $('buyText').value = ''; $('buyGo').textContent = 'Buy it'; $('buy').hidden = false;
+  setBuyDisabled(poor);
+  if (poor) $('buyClose').focus(); else $('buyText').focus();
+}
+function setBuyDisabled(off) { for (const el of $('buyForm').querySelectorAll('input, button')) if (el.id !== 'buyClose') el.disabled = off; }
+function closeBuy() { buyTicket++; $('buy').hidden = true; document.activeElement.blur(); game.paused = false; clock.last = performance.now(); }
+async function submitOrder(value, typed) {
+  const text = cleanText(value, CONFIG.BUY.maxChars);
+  if (!text || game.coins < orderCost()) return;
+  const ticket = ++buyTicket;
+  setBuyDisabled(true); $('buyGo').textContent = 'Haggling...';
+  const item = await resolveOrder(text);
+  if (ticket !== buyTicket) return; // the box was closed while waiting: no charge
+  game.coins -= orderCost(); stats.orders.push({ text, typed });
+  closeBuy(); equip(item);
+}
+function equip(item) {
+  weapon.item = item; weapon.left = CONFIG.BUY.duration; weapon.cd = 0.25;
+  for (const s of specials) { s.life = 0; s.group.visible = false; }
+  specialMaterial.map?.dispose();
+  specialMaterial.map = canvasTexture(128, 128, g => { g.font = '96px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(item.emoji, 64, 70); });
+  specialMaterial.needsUpdate = true;
+  announce(item.emoji + ' ' + item.label, item.quip); sfx('buy'); burst(hero.x, 3, hero.z, 40, SPECIAL_LOOK[item.behavior].color, 10, 0.3);
+}
+function launchSpecial(item, index, count, target) {
+  const s = specials.find(o => o.life <= 0);
+  if (!s) return;
+  const b = item.behavior, look = SPECIAL_LOOK[b], a = Math.atan2(hero.aimX, hero.aimZ) + (count > 1 ? (index - (count - 1) / 2) * 0.32 : 0);
+  let dx = Math.sin(a), dz = Math.cos(a), dist = 14;
+  if (target) { const t = Math.atan2(target.x - hero.x, target.z - hero.z) + (count > 1 ? (index - (count - 1) / 2) * 0.25 : 0); dx = Math.sin(t); dz = Math.cos(t); dist = Math.hypot(target.x - hero.x, target.z - hero.z); }
+  const speed = { pierce: 36, explode: clamp(dist / 0.75, 6, 30), homing: 17, boomerang: 27, orbit: 0, chain_lightning: 40, freeze: 24, bounce: 17 }[b];
+  s.b = b; s.x = hero.x + dx; s.y = 1.9 * hero.scale; s.z = hero.z + dz; s.vx = dx * speed; s.vz = dz * speed;
+  s.vy = b === 'explode' ? 9 : b === 'bounce' ? 6 : b === 'homing' ? 6 : 0;
+  s.life = { pierce: 1.1, explode: 2.5, homing: 3.6, boomerang: 2.4, orbit: 5, chain_lightning: 0.9, freeze: 1.1, bounce: 4 }[b];
+  s.dmg = item.damage * mods.damage * (1 + (wave.n - 1) * 0.1) * (chaos.on.giant ? 1.5 : 1); s.hits.clear(); s.n = 0; s.t = 0; s.phase = index / count * TAU; s.target = target; s.uid = target ? target.uid : 0;
+  s.mesh.geometry = look.geo; s.mesh.material.color.set(look.color); s.mesh.material.emissive.set(look.color).multiplyScalar(0.55); s.mesh.rotation.set(0, 0, 0); s.group.visible = true; s.group.scale.setScalar(hero.scale > 1.3 ? 1.5 : 1);
+}
+function updateWeapon(dt) {
+  if (!weapon.item) return;
+  weapon.left -= dt; weapon.cd -= dt;
+  if (weapon.left <= 0) { weapon.item = null; return; }
+  if (weapon.cd > 0) return;
+  const target = aimTarget() || nearestEnemy(hero.x, hero.z, 22);
+  if (!target) return;
+  const item = weapon.item, count = item.behavior === 'orbit' ? 3 : 1 + Math.floor(item.cooldown / 3); // slow weapons throw a bigger volley
+  weapon.cd = item.cooldown;
+  for (let i = 0; i < count; i++) launchSpecial(item, i, count, target);
+  hero.punch = 1.4; sfx('dash'); shake(0.08);
+}
+function specialHit(s, e) {
+  const l = Math.hypot(s.vx, s.vz) || 1, dx = s.vx / l, dz = s.vz / l, color = '#' + SPECIAL_LOOK[s.b].color.toString(16).padStart(6, '0');
+  if (s.b === 'explode') { ring(s.x, s.z, 5.5, 0xff7a2a, 0.45); burst(s.x, 1, s.z, 30, 0xff7a2a, 13, 0.36); blast(s.x, s.z, 5.5, s.dmg, 15, 0, color); shake(0.35); hitstop(0.05); sfx('boom', 0.1); s.life = 0; return; }
+  if (s.b === 'freeze') { ring(s.x, s.z, 5, 0xaee8ff, 0.5); burst(s.x, 1, s.z, 26, 0xd6f4ff, 9, 0.28, 4); blast(s.x, s.z, 5, s.dmg * 0.6, 2, 2.8, color); sfx('freeze', 0.1); s.life = 0; return; }
+  if (s.b === 'chain_lightning') {
+    let from = e; s.hits.set(e.uid, 1); lightning(hero.x, 2.2, hero.z, e.x, midY(e), e.z); const ex = e.x, ez = e.z; damageEnemy(e, s.dmg, dx, dz, 4, color);
+    for (let i = 0; i < 5; i++) { const next = nearestEnemy(i ? from.x : ex, i ? from.z : ez, 9, s); if (!next) break; lightning(from.x, midY(from), from.z, next.x, midY(next), next.z); s.hits.set(next.uid, 1); from = next; damageEnemy(next, s.dmg * Math.pow(0.82, i + 1), 0, 0, 0, color); }
+    sfx('zap', 0.08); shake(0.12); s.life = 0; return;
+  }
+  damageEnemy(e, s.b === 'orbit' ? s.dmg * 0.6 : s.dmg, dx, dz, 8, color);
+  if (s.b === 'homing') { burst(s.x, s.y, s.z, 12, 0xff4fa3, 8, 0.24); if (++s.n >= 2) s.life = 0; else s.target = null; }
+  if (s.b === 'bounce') { s.vy = 8; if (++s.n >= 7) { s.life = 0; return; } const next = nearestEnemy(s.x, s.z, 14, s); if (next) { const d = Math.hypot(next.x - s.x, next.z - s.z) || 1; s.vx = (next.x - s.x) / d * 17; s.vz = (next.z - s.z) / d * 17; } }
+}
+function updateSpecials(dt) {
+  for (const s of specials) {
+    if (s.life <= 0) continue;
+    s.life -= dt; s.t += dt;
+    const m = s.mesh;
+    if (s.b === 'orbit') { const a = s.phase + s.t * 4.2, r = 4.3 * hero.scale; s.vx = Math.cos(a); s.vz = -Math.sin(a); s.x = hero.x + Math.sin(a) * r; s.z = hero.z + Math.cos(a) * r; s.y = 1.5 + Math.sin(s.t * 6 + s.phase) * 0.3; m.rotation.y += dt * 9; }
+    else if (s.b === 'homing') {
+      if (!s.target || !s.target.active || s.target.uid !== s.uid) { s.target = nearestEnemy(s.x, s.z, 40); s.uid = s.target ? s.target.uid : 0; }
+      if (s.target) { const t = s.target, dx = t.x - s.x, dy = midY(t) - s.y, dz = t.z - s.z, l = Math.hypot(dx, dy, dz) || 1, k = Math.min(1, dt * 7); s.vx += (dx / l * 22 - s.vx) * k; s.vy += (dy / l * 22 - s.vy) * k; s.vz += (dz / l * 22 - s.vz) * k; }
+      m.lookAt(s.x + s.vx, s.y + s.vy, s.z + s.vz);
+    } else if (s.b === 'boomerang') {
+      const back = s.t > 0.55, dx = hero.x - s.x, dz = hero.z - s.z, l = Math.hypot(dx, dz) || 1;
+      if (back) { if (!s.n) { s.n = 1; s.hits.clear(); } s.vx = damp(s.vx, dx / l * 32, 6, dt); s.vz = damp(s.vz, dz / l * 32, 6, dt); if (l < 1.6) s.life = 0; }
+      m.rotation.y += dt * 20;
+    } else if (s.b === 'explode') { s.vy -= 24 * dt; m.rotation.x += dt * 7; if (s.y < 0.4) { specialHit(s, null); } }
+    else if (s.b === 'bounce') { s.vy -= 26 * dt; m.rotation.x += dt * 10; if (s.y < 0.6 && s.vy < 0) { s.y = 0.6; s.vy = 8.5; burst(s.x, 0.2, s.z, 4, 0xffffff, 4, 0.18); } if (Math.hypot(s.x, s.z) > CONFIG.ARENA.radius + 4) { s.vx *= -1; s.vz *= -1; s.x += s.vx * dt * 2; s.z += s.vz * dt * 2; } }
+    else if (s.b === 'pierce') m.rotation.y = Math.atan2(s.vx, s.vz);
+    else { m.rotation.x += dt * 8; m.rotation.y += dt * 11; }
+    if (s.b !== 'orbit') { s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt; }
+    if (s.life > 0 && s.b !== 'orbit' && Math.random() < dt * 45) burst(s.x, s.y, s.z, 1, SPECIAL_LOOK[s.b].color, 1.5, 0.26, 2);
+    const reach = s.b === 'pierce' ? 1.3 : s.b === 'boomerang' || s.b === 'orbit' ? 1.2 : 0.8;
+    for (const e of enemies) {
+      if (s.life <= 0) break;
+      if (!e.active) continue;
+      const again = s.hits.get(e.uid);
+      if (again !== undefined && s.t - again < (s.b === 'orbit' || s.b === 'homing' ? 0.5 : 99)) continue;
+      if ((e.x - s.x) ** 2 + (e.z - s.z) ** 2 > (e.def.radius + reach) ** 2 || Math.abs(s.y - midY(e)) > (e.type === 'santa' ? 4.5 : 2.4)) continue;
+      s.hits.set(e.uid, s.t); specialHit(s, e);
+    }
+    s.group.position.set(s.x, s.y, s.z); s.group.visible = s.life > 0;
+  }
+}
+
+/* ============================================================ UPDATE */
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1), aimPoint = new THREE.Vector3();
+function updateHero(dt) {
+  const H = CONFIG.HERO, A = CONFIG.ARENA; readMove();
+  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), idleMouse = input.touch || game.time - input.lastMouse > 4;
+  // Aim: mouse-look uses the camera direction, the free cursor uses the point under it, touch or keyboard-only uses the move direction.
+  if (input.locked || !input.hover || idleMouse) {
+    if (!input.locked && (steer.x || steer.y)) { hero.aimX = s * steer.y - c * steer.x; hero.aimZ = c * steer.y + s * steer.x; } else { hero.aimX = s; hero.aimZ = c; }
+  } else {
+    ray.setFromCamera(ndc.set(input.mx, input.my), camera);
+    if (ray.ray.intersectPlane(aimPlane, aimPoint)) { hero.aimX = aimPoint.x - hero.x; hero.aimZ = aimPoint.z - hero.z; } else { hero.aimX = ray.ray.direction.x; hero.aimZ = ray.ray.direction.z; }
+  }
+  const al = Math.hypot(hero.aimX, hero.aimZ) || 1; hero.aimX /= al; hero.aimZ /= al;
+  // The camera orbits the tree, so the thing you defend stays in view. Pushing the cursor to a screen edge peeks that way.
+  if (!input.locked) {
+    const edge = Math.max(0, Math.abs(input.mx) - 0.45) / 0.55, peek = input.hover && !idleMouse ? -Math.sign(input.mx) * edge * CONFIG.CAMERA.edgePan : 0;
+    const turn = angleDelta(cam.yaw, Math.atan2(-hero.x, -hero.z) + peek) * (1 - Math.exp(-CONFIG.CAMERA.orbit * dt));
+    cam.yaw += clamp(turn, -2.4 * dt, 2.4 * dt);
+  }
+
+  let slip = chaos.on.slippery;
+  for (const p of puddles) if (p.life > 0 && (p.x - hero.x) ** 2 + (p.z - hero.z) ** 2 < p.r * p.r) slip = true;
+  hero.stun = Math.max(0, hero.stun - dt); hero.safe = Math.max(0, hero.safe - dt); hero.dashCd = Math.max(0, hero.dashCd - dt); hero.punch = damp(hero.punch, 0, 12, dt); hero.spin = Math.max(0, hero.spin - dt * 2.2);
+  const speed = H.speed * mods.speed * (chaos.on.surge ? 1.2 : 1);
+  if (hero.dash > 0) {
+    hero.dash -= dt; hero.vx = hero.dashX * H.dashSpeed; hero.vz = hero.dashZ * H.dashSpeed;
+    if (hero.dash <= 0) { hero.vx *= 0.35; hero.vz *= 0.35; }
+    burst(hero.x, 1, hero.z, 1, 0xffd23c, 2, 0.3, 3);
+    for (const e of enemies) if (e.active && e.stomped <= 0 && (e.x - hero.x) ** 2 + (e.z - hero.z) ** 2 < (e.def.radius + 1.5 * hero.scale) ** 2) { e.stomped = 0.4; damageEnemy(e, H.dashDamage * mods.damage, hero.dashX, hero.dashZ, 18); shake(0.1); }
+  } else {
+    const k = hero.stun > 0 ? 2 : slip ? H.slipAccel : H.accel;
+    const wx = hero.stun > 0 ? 0 : (s * steer.y - c * steer.x) * speed, wz = hero.stun > 0 ? 0 : (c * steer.y + s * steer.x) * speed;
+    hero.vx = damp(hero.vx, wx * (slip ? 1.25 : 1), k, dt); hero.vz = damp(hero.vz, wz * (slip ? 1.25 : 1), k, dt);
+  }
+  hero.x += hero.vx * dt; hero.z += hero.vz * dt;
+  const r = Math.hypot(hero.x, hero.z) || 0.01, inner = A.treeRadius + 0.8 * hero.scale;
+  if (r > A.radius) { hero.x *= A.radius / r; hero.z *= A.radius / r; } else if (r < inner) { hero.x *= inner / r; hero.z *= inner / r; }
+  const moving = Math.hypot(hero.vx, hero.vz);
+  if (hero.y <= 0 && chaos.on.gravity && moving > 3) hero.vy = 7;
+  hero.vy -= (chaos.on.gravity ? 9 : 32) * dt; hero.y += hero.vy * dt;
+  if (hero.y < 0) { if (hero.vy < -6) { hero.punch = 0.8; burst(hero.x, 0.2, hero.z, 5, 0xffffff, 4, 0.22); } hero.y = 0; hero.vy = 0; }
+  hero.scale = damp(hero.scale, chaos.on.giant ? 2.3 : 1, 5, dt);
+  hero.yaw += angleDelta(hero.yaw, Math.atan2(hero.aimX, hero.aimZ)) * (1 - Math.exp(-14 * dt));
+
+  if (chaos.on.giant && moving > 2) { hero.stomp -= dt; if (hero.stomp <= 0) { hero.stomp = 0.38; ring(hero.x, hero.z, 5, 0xfff0c4, 0.3); shake(0.16); sfx('thud'); blast(hero.x, hero.z, 5, 14 * mods.damage, 10); } }
+
+  hero.fire -= dt;
+  const target = hero.fire <= 0 && hero.stun <= 0 ? aimTarget() : null;
+  if (target) {
+    const rate = 1 + Math.min(CONFIG.GUN.maxFireBonus, mods.fire - 1); hero.fire = CONFIG.GUN.interval / rate / (chaos.on.surge ? 1.25 : 1); hero.punch = Math.max(hero.punch, 0.6);
+    const n = mods.shots, a = Math.atan2(target.x - hero.x, target.z - hero.z), side = hero.side = -hero.side; hero.thrown = 0;
+    for (let i = 0; i < n; i++) fireShot(hero.x + Math.sin(a) * hero.scale + Math.cos(a) * 0.7 * side, 1.7 * hero.scale + hero.y, hero.z + Math.cos(a) * hero.scale - Math.sin(a) * 0.7 * side, target, CONFIG.GUN.damage * mods.damage * (chaos.on.giant ? 1.5 : 1), (i - (n - 1) / 2) * 0.13, Math.random() < 0.3 ? 1 : 0);
+    sfx('throw');
+  }
+  // Body language: bob, lean into the movement, squash on throws and landings.
+  const run = Math.min(1.15, moving / H.speed), fx = Math.sin(hero.yaw), fz = Math.cos(hero.yaw), bob = Math.abs(Math.cos(hero.step)) * 0.14 * run;
+  const forward = (hero.vx * fx + hero.vz * fz) / H.speed, side = (hero.vx * fz - hero.vz * fx) / H.speed, squash = 1 - hero.punch * 0.05 + Math.sin(hero.step * 2) * 0.02 * run;
+  hero.thrown += dt; hero.run = damp(hero.run, hero.y > 0.3 ? 0.35 : hero.dash > 0 ? 1.3 : run, 12, dt);
+  // Legs follow the running direction while the chest keeps aiming. Past 90 degrees he backpedals instead.
+  const heading = moving > 1.2 ? Math.atan2(side, forward) : 0, back = Math.abs(heading) > 1.75;
+  hero.hips = damp(hero.hips, clamp(back ? angleDelta(Math.PI, heading) : heading, -1.1, 1.1), 10, dt);
+  hero.step += (back ? -1 : 1) * moving * dt * 1.15;
+  flop(hero, -side * 0.07, clamp(forward * 0.2, -0.16, 0.3) + (hero.stun > 0 ? -0.5 : 0), dt);
+  const arm = hero.spin > 0 ? 1 : hero.thrown < 0.06 ? hero.thrown / 0.06 : Math.exp(-(hero.thrown - 0.06) * 8);
+  heroPose.a.set(hero.step, hero.run, arm * hero.side, hero.lag); heroPose.b.set(-arm * hero.side * 0.32, hero.bow + arm * 0.1, 1, hero.hips);
+  heroRoot.position.set(hero.x, hero.y + bob * hero.scale, hero.z);
+  heroRoot.rotation.set(clamp(forward * 0.07, -0.2, 0.25), hero.yaw + hero.spin * hero.spin * TAU * 2, clamp(-side * 0.09, -0.2, 0.2), 'YXZ');
+  heroRoot.scale.set(hero.scale * (2 - squash), hero.scale * squash * (hero.dash > 0 ? 0.86 : 1), hero.scale * (2 - squash) * (hero.dash > 0 ? 1.25 : 1));
+}
+
+function updateEnemies(dt) {
+  const A = CONFIG.ARENA, beat = Math.max(0, Math.sin(game.time * 9)), rush = (chaos.on.surge ? 1.35 : 1) * Math.min(1.6, 1 + (wave.n - 1) * CONFIG.WAVES.speedGrowth);
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e.active) continue;
+    const d = e.def, dist = Math.hypot(e.x, e.z) || 0.01, tx = -e.x / dist, tz = -e.z / dist, reach = A.treeRadius + d.radius;
+    e.flash = Math.max(0, e.flash - dt * 7); e.freeze = Math.max(0, e.freeze - dt); e.stomped -= dt; e.lunge = Math.max(0, e.lunge - dt * 3.5);
+    const active = e.freeze <= 0, pace = active ? rush * (chaos.on.disco ? beat * 1.5 : 1) : 0;
+    let wantX = 0, wantZ = 0;
+    if (active) { e.phase += dt * (e.type === 'elf' ? 11 : e.type === 'santa' ? 3.2 : 7) * rush; e.attack -= dt; e.timer -= dt; }
+    if (e.type === 'gift') {
+      if (e.timer <= 0) { e.active = false; aliveCount--; explodeGift(e, false); continue; }
+      if (e.y > 0 || e.vy > 0) { wantX = e.dx; wantZ = e.dz; }
+    } else if (e.type === 'reindeer') {
+      // 0 trot in, 1 wind up, 2 wobbly charge, 3 catch breath
+      if (e.state === 0) { wantX = tx * d.speed; wantZ = tz * d.speed; e.yaw += angleDelta(e.yaw, Math.atan2(tx, tz)) * Math.min(1, dt * 6); if (dist < 19 && e.timer <= 0) { e.state = 1; e.timer = 0.75; } }
+      else if (e.state === 1) {
+        const atHero = (e.uid & 3) === 0 && Math.hypot(hero.x - e.x, hero.z - e.z) < 16, gx = atHero ? hero.x - e.x : -e.x, gz = atHero ? hero.z - e.z : -e.z, l = Math.hypot(gx, gz) || 1;
+        e.dx = gx / l; e.dz = gz / l; e.yaw += angleDelta(e.yaw, Math.atan2(gx, gz)) * Math.min(1, dt * 9);
+        if (e.timer <= 0) { e.state = 2; e.timer = 1.5; burst(e.x, 0.3, e.z, 8, 0xffffff, 5, 0.3); }
+      } else if (e.state === 2) {
+        const w = Math.sin(e.phase * 1.4) * 7; wantX = e.dx * d.charge - e.dz * w; wantZ = e.dz * d.charge + e.dx * w; e.yaw = Math.atan2(wantX, wantZ);
+        if (e.timer <= 0) { e.state = 3; e.timer = 0.9; }
+      } else if (e.timer <= 0) e.state = 0;
+    } else {
+      e.yaw += angleDelta(e.yaw, Math.atan2(tx, tz)) * Math.min(1, dt * 6);
+      if (dist > reach + 0.1) { const zig = e.type === 'elf' ? Math.sin(e.phase * 0.35 + e.uid) * 0.55 : 0; wantX = (tx - tz * zig) * d.speed; wantZ = (tz + tx * zig) * d.speed; }
+      if (e.type === 'snowman' && active && e.timer <= 0) { e.timer = 2.4; addPuddle(e.x, e.z, 1.7); }
+      if (e.type === 'santa' && active && e.timer <= 0) summonGifts(e);
+    }
+    e.vx = wantX * pace; e.vz = wantZ * pace;
+    const fx = Math.sin(e.yaw), fz = Math.cos(e.yaw), ux = e.vx + e.kx, uz = e.vz + e.kz;
+    if (active) { e.run = damp(e.run, Math.min(1, Math.hypot(e.vx, e.vz) / (d.speed || 1)), 10, dt); flop(e, -(ux * fz - uz * fx) * 0.02, -(ux * fx + uz * fz) * 0.014 + (e.state === 1 ? -0.25 : 0), dt); }
+    e.kx = damp(e.kx, 0, 5, dt); e.kz = damp(e.kz, 0, 5, dt);
+    e.vy -= (chaos.on.gravity ? 8 : 26) * dt; e.y += e.vy * dt;
+    if (e.y <= 0) { e.y = 0; e.vy = chaos.on.gravity && e.type !== 'santa' && e.type !== 'gift' && active ? rand(4, 7) : 0; }
+    for (let j = i + 1; j < enemies.length; j++) { // keep the crowd from merging into one elf
+      const o = enemies[j]; if (!o.active) continue;
+      const dx = o.x - e.x, dz = o.z - e.z, min = (d.radius + o.def.radius) * 0.85, q = dx * dx + dz * dz;
+      if (q < min * min && q > 1e-4) { const l = Math.sqrt(q), push = (min - l) / l * Math.min(0.5, dt * 6), mine = e.type === 'santa' ? 0 : o.type === 'santa' ? 2 : 1; e.x -= dx * push * mine; e.z -= dz * push * mine; o.x += dx * push * (2 - mine); o.z += dz * push * (2 - mine); }
+    }
+    e.x += (e.vx + e.kx) * dt; e.z += (e.vz + e.kz) * dt;
+    let r = Math.hypot(e.x, e.z) || 0.01;
+    if (r > 42) { e.x *= 42 / r; e.z *= 42 / r; }
+    if (r < reach && e.type !== 'gift') {
+      e.x *= reach / r; e.z *= reach / r; r = reach;
+      if (e.type === 'reindeer' && e.state === 2) { hurtTree(d.dmg, e.type); e.state = 3; e.timer = 1.1; e.kx = e.x / r * 14; e.kz = e.z / r * 14; e.vy = 5; }
+    }
+    if (e.type !== 'reindeer' && e.type !== 'gift' && active && r < reach + 0.4 && e.attack <= 0) { e.attack = d.every / rush; e.lunge = 1; hurtTree(d.dmg, e.type); if (e.type === 'santa') { ring(e.x, e.z, 7, 0xff3b4f, 0.4); shake(0.4); } }
+    if (active && e.type !== 'gift') {
+      const hx = hero.x - e.x, hz = hero.z - e.z, hd = Math.hypot(hx, hz), touch = d.radius * 0.75 + 0.55;
+      if (hd < touch && hero.y < 2.5) {
+        if (hero.scale > 1.6) damageEnemy(e, 4, -hx / (hd || 1), -hz / (hd || 1), 12);
+        else if (e.type !== 'elf' || (e.uid % 3 === 0)) bumpHero(hx / (hd || 1), hz / (hd || 1), e.type === 'elf' ? 9 : 18);
+      }
+    }
+  }
+}
+function summonGifts(e) {
+  e.timer = e.def.summonEvery; e.lunge = 1; popup(e.x, 8, e.z, pick(['HO.', 'HO HO H0.', 'GIFT.EXE', 'MERRY ERROR']), '#ff7ae8', 34); sfx('zap');
+  for (let i = 0; i < 2 + Math.min(3, wave.n / 5 | 0); i++) {
+    const g = spawnEnemy('gift', e.x + rand(-1, 1), e.z + rand(-1, 1)); if (!g) return;
+    const atHero = i === 0, a = rand(TAU), tx = atHero ? hero.x : Math.sin(a) * 6.5, tz = atHero ? hero.z : Math.cos(a) * 6.5;
+    g.y = 4; g.vy = 11; g.dx = (tx - g.x) / 1.15; g.dz = (tz - g.z) / 1.15; g.timer += 1.1;
+  }
+}
+function updateGuards(dt) {
+  for (const g of guards) {
+    if (!g.active) continue;
+    const near = nearestEnemy(0, 0, 17); g.phase += dt * 0.5; g.fire -= dt;
+    const tx = Math.sin(g.phase) * 7, tz = Math.cos(g.phase) * 7; g.x = damp(g.x, tx, 3, dt); g.z = damp(g.z, tz, 3, dt);
+    const face = near ? Math.atan2(near.x - g.x, near.z - g.z) : g.phase + Math.PI / 2; g.yaw += angleDelta(g.yaw, face) * Math.min(1, dt * 8);
+    if (near && g.fire <= 0) { g.fire = 0.85; fireShot(g.x, 1.8, g.z, near, CONFIG.GUN.damage * mods.damage, 0, 2); }
+    g.pose.a.set(game.time * 8, 0.6, Math.max(0, g.fire - 0.45) * 2.5, 0); g.root.position.set(g.x, 0, g.z); g.root.rotation.set(0, g.yaw, 0);
+  }
+}
+function updateShots(dt) {
+  for (const s of shots) {
+    if (s.life <= 0) continue;
+    s.life -= dt; s.spin += dt * 14;
+    const t = s.target;
+    if (t.active && t.uid === s.uid) { // gentle homing: forgiving without looking like it
+      const dx = t.x - s.x, dy = midY(t) - s.y, dz = t.z - s.z, l = Math.hypot(dx, dy, dz) || 1, v = Math.hypot(s.vx, s.vz), k = Math.min(1, dt * 6);
+      s.vx += (dx / l * v - s.vx) * k; s.vy += (dy / l * v - s.vy) * k; s.vz += (dz / l * v - s.vz) * k;
+    }
+    s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+    if (s.y < 0.1) { s.life = 0; continue; }
+    for (const e of enemies) {
+      if (!e.active || (e.x - s.x) ** 2 + (e.z - s.z) ** 2 > (e.def.radius + 0.35 * s.size) ** 2 || Math.abs(s.y - midY(e)) > (e.type === 'santa' ? 4 : 1.8)) continue;
+      const l = Math.hypot(s.vx, s.vz) || 1; damageEnemy(e, s.dmg * rand(0.88, 1.12), s.vx / l, s.vz / l, 4.5); s.life = 0; break;
+    }
+  }
+}
+function updatePickups(dt) {
+  const reach = CONFIG.COINS.magnet * mods.magnet * hero.scale;
+  for (const c of coins) {
+    if (c.life <= 0) continue;
+    c.life -= dt; const dx = hero.x - c.x, dz = hero.z - c.z, d = Math.hypot(dx, dz) || 0.01;
+    if (c.life < 15.4 && (d < reach || wave.phase === 'shop')) { const k = Math.min(1, dt * 10); c.vx += (dx / d * 26 - c.vx) * k; c.vz += (dz / d * 26 - c.vz) * k; c.vy = (1.4 - c.y) * 6; }
+    else { c.vy -= (chaos.on.gravity ? 8 : 26) * dt; if (c.y <= 0.35 && c.vy < 0) { c.y = 0.35; c.vy *= -0.4; c.vx *= 0.6; c.vz *= 0.6; } }
+    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+    if (d < 1.3 * hero.scale && c.life < 15.4) { c.life = 0; game.coins++; game.score += 2 * scoreMult(); sfx('coin', 0.03); burst(c.x, 1.4, c.z, 2, 0xffd23c, 3, 0.14); }
+  }
+  for (const p of puddles) p.life -= dt;
+}
+function updateEffects(dt) {
+  for (const p of particles) { if (p.life <= 0) continue; p.life -= dt; p.vy -= p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; if (p.y < 0.08) { p.y = 0.08; p.vy *= -0.3; p.vx *= 0.7; p.vz *= 0.7; } }
+  for (const b of bolts) b.life -= dt;
+  for (const r of rings) { if (r.life <= 0) continue; r.life -= dt; const t = 1 - Math.max(0, r.life) / r.max, k = 1 - (1 - t) ** 3; r.mesh.scale.set(r.radius * k + 0.01, 1, r.radius * k + 0.01); r.mesh.material.opacity = (1 - t * t) * 0.75; if (r.life <= 0) r.mesh.visible = false; }
+  tree.shake = Math.max(0, tree.shake - dt * 2.2); tree.sqz = damp(tree.sqz, 0, 9, dt);
+  let landed = false;
+  for (let i = 0; i < ornaments.length; i++) {
+    const o = ornaments[i]; if (o.t >= 1.35 && !o.dirty) continue;
+    o.t += dt * 1.15; o.dirty = false; landed = true;
+    const t = Math.min(1, o.t), k = t * t * (3 - 2 * t), at = spots[o.spot], pop = o.t > 1 ? 1 + Math.sin(Math.min(1, (o.t - 1) / 0.35) * Math.PI) * 0.7 : 1.5 - t * 0.5, z = o.size * pop;
+    _m.makeScale(z, z, z).setPosition(o.sx + (at.x - o.sx) * k, o.sy + (at.y - o.sy) * k + Math.sin(k * Math.PI) * 7, o.sz + (at.z - o.sz) * k); ornamentMesh.setMatrixAt(i, _m);
+  }
+  if (landed) ornamentMesh.instanceMatrix.needsUpdate = true;
+  ornamentMesh.count = ornaments.length;
+}
+function updateGame(dt) {
+  game.time += dt;
+  updateHero(dt); updateWaves(dt); updateChaos(dt); updateEnemies(dt); updateGuards(dt); updateWeapon(dt); updateShots(dt); updateSpecials(dt); updatePickups(dt);
+}
+
+/* ============================================================ RENDER */
+function updateCamera(rdt) {
+  const C = CONFIG.CAMERA;
+  if (game.state === 'title') {
+    const a = Math.sin(game.real * 0.25) * 0.22, wide = camera.aspect > 1;
+    hero.yaw = Math.PI; heroRoot.position.set(0, Math.abs(Math.sin(game.real * 2.4)) * 0.06, -10); heroRoot.rotation.set(0, Math.PI + Math.sin(game.real * 0.9) * 0.18, Math.sin(game.real * 1.2) * 0.03);
+    const flick = Math.max(0, Math.sin(game.real * 1.4)) ** 12, hand = Math.sin(game.real * 0.7) > 0 ? 1 : -1;
+    heroPose.a.set(0, 0, flick * hand, Math.sin(game.real * 1.2) * 0.015); heroPose.b.set(Math.sin(game.real * 0.8) * 0.16 - flick * hand * 0.25, 0, 1.3, 0);
+    camera.position.set(Math.sin(a) * 7 + (wide ? 0.6 : 0), 1.5, -10 - Math.cos(a) * (wide ? 6.6 : 8.5)); camera.lookAt(wide ? 1.9 : 0, wide ? 3.1 : 1.4, -10);
+    cam.pos.copy(camera.position); cam.look.set(1.9, 2.2, -10); return;
+  }
+  cam.kick = damp(cam.kick, 0, game.slow > 0 ? 1.2 : 4, rdt); cam.dist = damp(cam.dist, chaos.on.giant ? 1.45 : 1, 4, rdt);
+  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), dist = C.distance * cam.dist * (1 - cam.kick * 0.32), h = C.height * cam.dist * (1 - cam.kick * 0.42);
+  _v.set(hero.x - s * dist, h, hero.z - c * dist); cam.pos.lerp(_v, 1 - Math.exp(-11 * rdt));
+  _v.set(hero.x + s * C.lookAhead, 1.6 * hero.scale, hero.z + c * C.lookAhead); cam.look.lerp(_v, 1 - Math.exp(-14 * rdt));
+  game.trauma = Math.max(0, game.trauma - rdt * 1.7);
+  const k = game.trauma * game.trauma * 0.9, t = game.real * 38;
+  camera.position.set(cam.pos.x + Math.sin(t) * k, cam.pos.y + Math.sin(t * 1.31 + 2) * k, cam.pos.z + Math.sin(t * 0.87 + 4) * k);
+  camera.lookAt(cam.look); camera.rotateZ(Math.sin(t * 0.7) * k * 0.05);
+  const fov = C.fov + cam.kick * 16 + Math.min(1, Math.hypot(hero.vx, hero.vz) / 30) * 5;
+  if (Math.abs(fov - camera.fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
+}
+const mood = { dark: 0, disco: 0, surge: 0, slip: 0 };
+function updateMood(rdt) {
+  const on = chaos.on, live = game.state === 'play';
+  for (const [k, v] of [['dark', on.blackout], ['disco', on.disco], ['surge', on.surge], ['slip', on.slippery]]) mood[k] = damp(mood[k], live && v ? 1 : 0, 5, rdt);
+  const d = 1 - mood.dark * 0.93, t = game.real;
+  scene.background.copy(SKY.night).lerp(SKY.surge, mood.surge * (0.6 + Math.sin(t * 8) * 0.3)).lerp(SKY.dark, mood.dark);
+  if (mood.disco > 0.02) scene.background.lerp(_c.setHSL(t * 0.35 % 1, 0.8, 0.22), mood.disco);
+  scene.fog.color.copy(scene.background); scene.fog.near = 34 - mood.dark * 18; scene.fog.far = 105 - mood.dark * 55;
+  hemi.intensity = 1.5 * d; sun.intensity = 2.5 * d; treeLight.intensity = 60 * (1 - mood.dark * 0.6) * (1 + Math.sin(t * 3) * 0.15);
+  hemi.color.set(0xa9c4ff); sun.color.set(0xffd9a0);
+  if (mood.disco > 0.02) { hemi.color.lerp(_c.setHSL(t * 0.6 % 1, 1, 0.6), mood.disco); sun.color.lerp(_c.setHSL((t * 0.6 + 0.4) % 1, 1, 0.6), mood.disco); }
+  if (mood.surge > 0.02) sun.color.lerp(_c.set(0xff5a4a), mood.surge * 0.7);
+  spot.intensity = mood.dark * 75; spot.position.set(hero.x, 19, hero.z - 1); spot.target.position.set(hero.x, 0, hero.z); spot.angle = 0.52;
+  groundMaterial.color.setRGB(0.5 - mood.slip * 0.25, 0.54 - mood.slip * 0.08, 0.68); groundMaterial.roughness = 0.9 - mood.slip * 0.78;
+  windowMaterial.color.setScalar((0.85 + Math.sin(t * 1.7) * 0.12) * (1 - mood.dark * 0.85));
+  const fast = chaos.active.length ? 9 : 2.6;
+  for (let i = 0; i < bulbs.length; i++) bulbMesh.setColorAt(i, _c.setHSL([0.0, 0.12, 0.36, 0.56, 0.86][i % 5], 1, (0.5 + Math.sin(t * fast + i * 1.3) * 0.26) * (1 - mood.dark * 0.8)));
+  bulbMesh.instanceColor.needsUpdate = true;
+  snowMaterial.uniforms.t.value = t * (on.gravity ? 0.25 : 1); snowMaterial.uniforms.center.value.set(cam.look.x, 0, cam.look.z);
+  // Fade the tree when it stands between the camera and the hero.
+  const dx = hero.x - camera.position.x, dz = hero.z - camera.position.z, l2 = dx * dx + dz * dz || 1, u = clamp(-(camera.position.x * dx + camera.position.z * dz) / l2, 0, 1);
+  const blocked = live && u > 0 && u < 0.97 && Math.hypot(camera.position.x + dx * u, camera.position.z + dz * u) < CONFIG.ARENA.treeRadius;
+  tree.opacity = damp(tree.opacity, blocked ? 0.28 : 1, 9, rdt);
+  for (const m of treeMaterials) m.opacity = tree.opacity;
+  ornamentMesh.material.transparent = tree.opacity < 0.98; ornamentMesh.material.opacity = Math.max(0.45, tree.opacity);
+  const q = tree.sqz * 0.06, sway = Math.sin(t * 1.3) * 0.012;
+  treeRoot.scale.set(1 + q, 1 - q, 1 + q); tree.yaw += angleDelta(tree.yaw, live ? Math.atan2(hero.x, hero.z) : Math.PI) * (1 - Math.exp(-2.5 * rdt)); // the grin follows you
+  treeRoot.rotation.set(Math.sin(t * 41) * tree.shake * 0.05, tree.yaw, sway + Math.sin(t * 47) * tree.shake * 0.05);
+  flexTime.value = t;
+  treePose.a.set(0, 0, tree.sqz, Math.sin(t * 1.1) * 0.012 + Math.sin(t * 31) * tree.shake * 0.02); treePose.b.set(0, Math.sin(t * 0.8 + 1) * 0.01 + tree.sqz * 0.03, 1, 0);
+  starSprite.position.x = treePose.a.w * CONFIG.MODELS.tree.height; starSprite.scale.setScalar(5 + Math.sin(t * 4) * 0.8); starSprite.material.opacity = 0.75 * tree.opacity;
+}
+const counts = { elf: 0, snowman: 0, reindeer: 0, santa: 0, gift: 0 };
+const place = (x, y, z, rx, ry, rz, sx, sy, sz) => _m.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(sx, sy, sz));
+function drawEntities() {
+  let blobs = 0; for (const k in counts) counts[k] = 0;
+  const dance = chaos.on.disco ? Math.sin(game.time * 9) : 0;
+  for (const e of enemies) {
+    if (!e.active) continue;
+    const p = e.phase, sin = Math.sin(p), z = e.size; let rx = 0, rz = 0, ry = e.yaw, y = e.y, sx = 1, sy = 1, ox = 0, act = 0, twist = 0;
+    if (e.type === 'elf') { rz = sin * 0.07; y += Math.abs(Math.cos(p)) * 0.13 * e.run; rx = 0.08 + e.lunge * 0.25; act = Math.max(e.lunge, e.run * (0.32 + 0.22 * Math.sin(p * 0.5 + e.uid))); }
+    else if (e.type === 'snowman') { const melt = e.hp / e.maxHp; sy = 0.5 + 0.5 * melt; sx = 1.32 - 0.32 * melt; rz = sin * 0.04; rx = e.lunge * 0.15; act = e.lunge; }
+    else if (e.type === 'reindeer') { const wind = e.state === 1; rz = Math.sin(p * 1.4) * (e.state === 2 ? 0.16 : 0.05); act = e.state === 2 ? 1 : 0; rx = wind ? -0.2 + Math.sin(game.time * 50) * 0.05 : e.state === 2 ? Math.sin(p * 2) * 0.12 : e.state === 3 ? 0.12 : 0; y += e.state === 2 ? Math.abs(sin) * 0.55 : Math.abs(sin) * 0.06; }
+    else if (e.type === 'santa') { rz = sin * 0.05; y += Math.abs(Math.cos(p)) * 0.16 * e.run; rx = e.lunge * 0.12; act = e.lunge; twist = e.lunge * 0.55; if (Math.sin(game.time * 23 + 5 * Math.sin(game.time * 3.1)) > 0.93) { ox = rand(-0.6, 0.6); sy = rand(0.92, 1.12); ry += rand(-0.3, 0.3); } }
+    else { const f = clamp(1 - e.timer / 3, 0, 1); sx = sy = 1 + Math.sin(game.time * (10 + f * 34)) * 0.12 * (0.4 + f); ry = game.time * 2 + e.uid; }
+    if (dance && e.type !== 'gift') { twist = dance * 0.7; act = e.type === 'reindeer' ? act : 0.5 + dance * 0.5; y += Math.abs(dance) * 0.4; }
+    if (e.freeze > 0) { rx = rz = 0; }
+    place(e.x + ox, y, e.z, rx, ry, rz, sx * z, sy * z * (1 - e.flash * 0.13), sx * z);
+    const i = counts[e.type]++, f = 1 + e.flash * 3;
+    if (e.freeze > 0) _c.setRGB(0.35 * f, 0.9 * f, 2.2 * f); else if (e.type === 'gift') { const g = Math.sin(game.time * 20 + e.uid) > 0; _c.setRGB(g ? 2 : 0.5, 0.3, 1.8); } else if (e.type === 'santa' && ox) _c.setRGB(0.5, 2, 2.6); else _c.setRGB(f, f, f);
+    for (const part of enemyMeshes[e.type]) { part.mesh.setMatrixAt(i, _m2.multiplyMatrices(_m, part.matrix)); part.mesh.setColorAt(i, _c); part.poses[0].setXYZW(i, p, e.run, act, e.lag); part.poses[1].setXYZW(i, twist, e.bow + e.lunge * 0.45, e.freeze > 0 ? 0 : 1, 0); }
+    const b = e.def.radius * 1.15 / (1 + e.y * 0.12); blobMesh.setMatrixAt(blobs++, _m.makeScale(b, 1, b).setPosition(e.x, 0.05, e.z));
+  }
+  for (const type in enemyMeshes) for (const part of enemyMeshes[type]) { flushPool(part.mesh, counts[type]); part.poses[0].needsUpdate = part.poses[1].needsUpdate = true; }
+  for (const g of guards) if (g.active) blobMesh.setMatrixAt(blobs++, _m.makeScale(0.8, 1, 0.8).setPosition(g.x, 0.05, g.z));
+  flushPool(blobMesh, blobs);
+
+  let n = 0, m = 0;
+  for (const s of shots) {
+    if (s.life <= 0) continue;
+    const yaw = Math.atan2(s.vx, s.vz);
+    if (s.kind) { place(s.x, s.y, s.z, s.spin, yaw, s.spin * 0.6, s.size, s.size, s.size); giftMesh.setMatrixAt(m, _m); giftMesh.setColorAt(m++, _c.set(s.kind === 2 ? 0xff9ad0 : s.spin % 2 < 1 ? 0xe02a3c : 0x2a8cff)); }
+    else { place(s.x, s.y, s.z, Math.sin(s.spin) * 0.5, yaw, s.spin * 0.7, s.size, s.size, s.size); cashMesh.setMatrixAt(n++, _m); }
+  }
+  flushPool(cashMesh, n); flushPool(giftMesh, m);
+  n = 0; for (const c of coins) if (c.life > 0 && (c.life > 3 || c.life * 6 % 1 > 0.4)) { place(c.x, c.y, c.z, 0, game.time * 5 + c.x, 0, 1, 1, 1); coinMesh.setMatrixAt(n++, _m); } flushPool(coinMesh, n);
+  n = 0; for (const p of particles) if (p.life > 0) { const k = p.size * p.life / p.max; place(p.x, p.y, p.z, p.life * 9, p.life * 7, 0, k, k, k); particleMesh.setMatrixAt(n, _m); particleMesh.setColorAt(n++, _c.setRGB(p.r, p.gr, p.b)); } flushPool(particleMesh, n);
+  n = 0; for (const p of puddles) if (p.life > 0) { const k = p.r * Math.min(1, p.life, (9 - p.life) * 4 + 0.1); puddleMesh.setMatrixAt(n, _m.makeScale(k, 1, k * 0.85).setPosition(p.x, 0.07 + n * 0.0015, p.z)); n++; } flushPool(puddleMesh, n);
+  n = 0; for (const b of bolts) if (b.life > 0) { const l = b.a.distanceTo(b.b), w = b.life * 5; _m2.lookAt(b.b, b.a, _v2.set(0, 1, 0)); _q.setFromRotationMatrix(_m2); boltMesh.setMatrixAt(n++, _m.compose(_v.copy(b.a).add(b.b).multiplyScalar(0.5), _q, _s.set(w, w, l))); } flushPool(boltMesh, n);
+}
+
+/* ============================================================ UI */
+const ui = { hurt: 0, tick: 0, cache: new Map(), best: 0, w: 1, h: 1 };
+const setText = (id, text) => { if (ui.cache.get(id) !== text) { ui.cache.set(id, text); $(id).textContent = text; } };
+const setFill = (el, k) => { el.style.transform = `scaleX(${clamp(k, 0, 1).toFixed(3)})`; };
+function announce(title, text) {
+  const b = $('banner'); b.children[0].textContent = title; b.children[1].textContent = text;
+  b.classList.remove('slam'); void b.offsetWidth; b.classList.add('slam');
+}
+const fills = {};
+function bindFills() { for (const [k, sel] of Object.entries({ hp: '#hpBar > i', chaos: '#chaosTag > i', boss: '#bossBox .bar > i', dash: '#dashSlot > i', ult: '#ultSlot > i', buy: '#buySlot > i' })) fills[k] = document.querySelector(sel); }
+function updateHud(rdt) {
+  $('hurt').style.opacity = ui.hurt = Math.max(0, ui.hurt - rdt * 1.6);
+  if (game.slow <= 0) $('bars').classList.remove('on');
+  ui.tick -= rdt; if (ui.tick > 0) return; ui.tick = 0.08;
+  setText('hpText', Math.ceil(tree.hp) + ' / ' + tree.maxHp); setFill(fills.hp, tree.hp / tree.maxHp); $('hpBar').classList.toggle('low', tree.hp < tree.maxHp * 0.3);
+  const buffs = Math.min(stats.hung, CONFIG.ORNAMENT.max);
+  setText('ornLine', `${stats.hung} ornaments: +${Math.ceil(buffs / 2) * CONFIG.ORNAMENT.hp * 2} HP, +${Math.round(Math.floor(buffs / 2) * CONFIG.ORNAMENT.fire * 200)}% throw speed`);
+  setText('wave', wave.phase === 'shop' ? 'Shopping Break' : `Wave ${wave.n} · ${wave.queue.length + aliveCount} left`);
+  setText('score', game.score.toLocaleString('en')); setText('coins', game.coins + ' coins'); const mult = scoreMult(); setText('mult', mult > 1 ? '×' + mult : '');
+  $('chaosTag').hidden = !chaos.active.length;
+  if (chaos.active.length) { const label = chaos.active.map(id => CHAOS_EVENTS[id].name).join(' + '); if (ui.cache.get('chaos') !== label) { ui.cache.set('chaos', label); $('chaosTag').children[0].textContent = label; } setFill(fills.chaos, chaos.left / CONFIG.CHAOS.duration); }
+  $('bossBox').hidden = !wave.boss?.active; if (wave.boss?.active) setFill(fills.boss, wave.boss.hp / wave.boss.maxHp);
+  if (wave.phase === 'shop') { const h = $('shop').children[0], t = wave.chosen ? 'Nice purchase' : `Pick one: ${Math.ceil(wave.shop)}`; if (h.textContent !== t) h.textContent = t; }
+  setFill(fills.dash, 1 - hero.dashCd / CONFIG.HERO.dashCooldown); setFill(fills.ult, hero.ult / 100); $('ultSlot').classList.toggle('ready', hero.ult >= 100); setText('ultText', hero.ult >= 100 ? 'Ready. Make an entrance' : `Charging ${Math.floor(hero.ult)}%`);
+  const w = weapon.item; $('buySlot').classList.toggle('ready', !w && game.coins >= orderCost());
+  setText('buyName', w ? w.emoji + ' ' + w.label : 'Buy Order'); setText('buyInfo', w ? `${w.behavior.replace('_', ' ')}, ${w.damage} dmg, ${Math.ceil(weapon.left)}s` : game.coins >= orderCost() ? 'Type a weapon' : `Needs ${orderCost()} coins`); setFill(fills.buy, w ? weapon.left / CONFIG.BUY.duration : game.coins / orderCost());
+}
+function drawOverlay(rdt) {
+  const g = ctx2d, W = ui.w, H = ui.h; g.clearRect(0, 0, W, H);
+  if (game.state !== 'play') return;
+  g.textAlign = 'center'; g.lineJoin = 'round'; g.strokeStyle = '#140f2e'; g.lineWidth = 5;
+  for (const p of popups) {
+    if (p.life <= 0) continue; p.life -= rdt; p.y += rdt * 2.4;
+    _v.set(p.x, p.y, p.z).project(camera); if (_v.z > 1) continue;
+    const pop = p.life > 0.7 ? 1 + (p.life - 0.7) * 4 : 1; g.globalAlpha = Math.min(1, p.life * 3.5); g.font = `${Math.round(p.size * pop)}px Bungee, "Arial Black", sans-serif`; g.fillStyle = p.color;
+    const x = (_v.x + 1) / 2 * W, y = (1 - _v.y) / 2 * H; g.strokeText(p.text, x, y); g.fillText(p.text, x, y);
+  }
+  // Radar: up is always where the camera looks.
+  const R = input.touch ? 36 : Math.min(62, W * 0.09), cx = input.touch ? R + 18 : W - R - 20, cy = input.touch ? 98 + R : H - R - 20, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), k = R / 38;
+  g.globalAlpha = 0.72; g.fillStyle = '#140f2e'; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill(); g.globalAlpha = 1; g.lineWidth = 2; g.strokeStyle = '#fff8ec'; g.stroke();
+  const dot = (x, z, r, color) => { const dx = -c * x + s * z, dy = s * x + c * z; g.fillStyle = color; g.beginPath(); g.arc(cx + clamp(dx * k, -R + 3, R - 3), cy - clamp(dy * k, -R + 3, R - 3), r, 0, TAU); g.fill(); };
+  dot(0, 0, 6, tree.shake > 0.1 ? '#fff' : '#54d67a');
+  for (const e of enemies) if (e.active) dot(e.x, e.z, e.type === 'santa' ? 6 : 2.6, e.type === 'gift' ? '#ff7ae8' : '#ff5a6a');
+  dot(hero.x, hero.z, 4.5, '#ffc93c');
+}
+function setPaused(on) {
+  if (game.state !== 'play' || game.dying > 0) return;
+  game.paused = on; $('paused').hidden = !on; input.keys.clear(); clock.last = performance.now();
+  if (on && input.locked) document.exitPointerLock(); if (!on) document.activeElement.blur();
+}
+const FUNNY = /goat|duck|slipper|sock|grand|haunted|tax|divorce|fart|banana|uncle|aunt|ex\b|mother|cousin|used|angry|tiny|illegal|emotional|samosa|refund/i;
+function verdict() {
+  const best = [...stats.orders].sort((a, b) => funny(b) - funny(a))[0], worst = Object.entries(stats.hurt).sort((a, b) => b[1] - a[1]).find(([id]) => id !== 'none');
+  const rank = wave.n >= 15 ? 'North Pole billionaire' : wave.n >= 10 ? 'Certified arctic tycoon' : wave.n >= 5 ? 'Regional snow manager' : wave.n >= 3 ? 'Part-time landlord' : 'Unpaid intern';
+  return `${rank}. Sheru Bhai hung ${stats.hung} ornament${stats.hung === 1 ? '' : 's'}${best ? `, spent company money on "${best.text}"` : ', never placed a single buy order'}, and ${worst ? `lost the most to "${CHAOS_EVENTS[worst[0]].name}"` : 'has only himself to blame'}.`;
+}
+const funny = o => (o.typed ? 30 : 0) + (FUNNY.test(o.text) ? 25 : 0) + o.text.length;
+function gameOver() {
+  game.state = 'over'; endChaos();
+  if (input.locked) document.exitPointerLock();
+  const record = game.score > ui.best;
+  if (record) { ui.best = game.score; try { localStorage.setItem('sheru-best', String(ui.best)); } catch { /* storage blocked: the best score just lasts for this visit */ } }
+  $('finalScore').textContent = game.score.toLocaleString('en'); $('finalBest').textContent = record ? `New best score! You reached wave ${wave.n}` : `Best: ${ui.best.toLocaleString('en')}. You reached wave ${wave.n}`;
+  $('verdict').textContent = verdict(); $('hud').hidden = true; $('touch').hidden = true; $('buy').hidden = true; $('over').hidden = false; $('again').focus();
+}
+function startGame() {
+  initAudio();
+  Object.assign(game, { state: 'play', paused: false, time: 0, slow: 0, hitstop: 0, trauma: 0, score: 0, coins: CONFIG.BUY.startCoins, dying: 0 });
+  Object.assign(hero, { x: 0, y: 0, z: -11, vx: 0, vy: 0, vz: 0, yaw: Math.PI, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, stun: 0, safe: 0, spin: 0, ult: CONFIG.ULT.startCharge });
+  Object.assign(tree, { hp: CONFIG.TREE.hp, maxHp: CONFIG.TREE.hp, shake: 0, sqz: 0 });
+  Object.assign(mods, { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 });
+  Object.assign(stats, { kills: 0, hurt: {}, orders: [], hung: 0 });
+  for (const e of enemies) e.active = false; aliveCount = 0;
+  for (const list of [shots, specials, coins, particles, puddles, bolts, popups]) for (const o of list) o.life = 0;
+  for (const s of specials) s.group.visible = false;
+  for (const r of rings) { r.life = 0; r.mesh.visible = false; }
+  for (const g of guards) { g.active = false; g.x = g.z = 0; g.root.visible = false; }
+  ornaments.length = 0; freeSpots = shuffle(Array.from({ length: CONFIG.ORNAMENT.max }, (_, i) => i));
+  weapon.item = null; endChaos(); chaos.last = []; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
+  for (const id of ['title', 'over', 'paused', 'buy']) $(id).hidden = true;
+  $('hud').hidden = false; $('touch').hidden = !input.touch; document.activeElement.blur(); clock.last = performance.now();
+  startWave(1); announce('Buy the North Pole', 'Protect the tree from the slop');
+}
+
+/* ---- Main loop ---- */
+const clock = { last: performance.now(), slowFrames: 0, frames: 0, ratio: 1 };
+function resize() {
+  ui.w = innerWidth; ui.h = innerHeight; overlay.width = ui.w; overlay.height = ui.h;
+  const ratio = Math.min(devicePixelRatio, CONFIG.FX.maxPixelRatio) * clock.ratio;
+  renderer.setPixelRatio(ratio); renderer.setSize(ui.w, ui.h, false); camera.aspect = ui.w / ui.h; camera.updateProjectionMatrix(); if (snowMaterial) snowMaterial.uniforms.px.value = ratio;
+}
+function adaptQuality(ms) { // drop resolution a step when a machine cannot hold about 50fps
+  if (game.state !== 'play' || ms > 200) return;
+  clock.frames++; if (ms > 21) clock.slowFrames++;
+  if (clock.frames < 150) return;
+  if (clock.slowFrames > 90 && clock.ratio > 0.5) { clock.ratio = Math.max(0.5, clock.ratio - 0.17); resize(); }
+  clock.frames = clock.slowFrames = 0;
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const ms = now - clock.last, rdt = clamp(ms / 1000, 0, 0.05); clock.last = now;
+  adaptQuality(ms); game.real += rdt;
+  if (game.state === 'play' && !game.paused) {
+    let dt = rdt;
+    if (game.hitstop > 0) { game.hitstop -= rdt; dt *= 0.06; } else if (game.slow > 0) { game.slow -= rdt; dt *= game.slowScale; }
+    updateGame(dt); updateEffects(dt);
+    if (game.dying > 0) { game.dying -= rdt; if (game.dying <= 0) gameOver(); }
+  }
+  if (!game.paused) { updateCamera(rdt); updateMood(rdt); updateMusic(); }
+  drawEntities();
+  if (game.state === 'play') updateHud(game.paused ? 0 : rdt);
+  drawOverlay(game.paused ? 0 : rdt);
+  renderer.render(scene, camera);
+}
+function boot() {
+  buildEnvironment(); buildEntities(); loadAssets(); bindFills(); bindInput(); resize();
+  try { ui.best = Number(localStorage.getItem('sheru-best')) || 0; } catch { ui.best = 0; }
+  if (ui.best) $('best').textContent = 'Best: ' + ui.best.toLocaleString('en');
+  $('buyForm').addEventListener('submit', e => { e.preventDefault(); submitOrder($('buyText').value, true); });
+  $('surprise').onclick = () => submitOrder(pick(BANK).label, false); $('buyClose').onclick = closeBuy;
+  requestAnimationFrame(frame);
+}
+boot();

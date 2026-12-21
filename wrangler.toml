@@ -1,0 +1,11 @@
+name = "sheru-buy-order"
+main = "worker.js"
+compatibility_date = "2025-10-01"
+
+[vars]
+ALLOWED_ORIGIN = "*"
+
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 12, period = 60 }
