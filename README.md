@@ -85,10 +85,11 @@ main.js          the whole game; all settings are in CONFIG at the top
 worker.js        Cloudflare Worker proxy for AI Buy Orders
 wrangler.toml    worker settings and rate limit
 models/          the six 3D characters (.glb)
+sounds/          song clips for the big moments (.mp3)
 docs/            README images
 ```
 
-If a model is missing, the game builds a low-poly stand-in, so it always runs.
+If a model is missing, the game builds a low-poly stand-in, so it always runs. If a sound clip is missing, it uses a built-in sound instead.
 
 ## Tuning
 
@@ -101,12 +102,13 @@ Useful settings in `CONFIG`:
 | `WAVES.hpCompound` | How hard late waves get |
 | `GUN.interval` | Throw speed |
 | `CHAOS.stackChance` | How often Chaos Mode happens |
+| `CLIPS` | Song files and their volumes |
 | `FLEX` | How bendy the characters are: 0 is stiff, 1.4 is rubbery |
 
 ## How it works
 
 - The models have no skeletons. A vertex shader bends them around joint positions set in `CONFIG.MODELS`, which gives walking, throwing and wobbling at little cost.
 - Enemies, projectiles, coins and particles are pooled and instanced, so large crowds need few draw calls.
-- All sound is generated with WebAudio. There are no audio files.
+- The jingle and sound effects are generated with WebAudio. Three song clips in `sounds/` play for Gangster Entry, giant mode and Uncanny Santa.
 
 Built with [Three.js](https://threejs.org) and [Claude Code](https://claude.com/claude-code).

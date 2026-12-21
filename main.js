@@ -37,6 +37,11 @@ const CONFIG = {
   CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3 },
   ULT: { startCharge: 45, radius: 21, damage: 170, slowmo: 0.22, slowTime: 1.15 },
   BUY: { cost: 15, costStep: 5, startCoins: 30, duration: 32, maxChars: 40 },
+  CLIPS: {                    // files in ./sounds. A missing file falls back to the built-in synth sound
+    entry: { file: 'gangster_entry.mp3', volume: 1 },
+    giant: { file: 'giant_mode.mp3',     volume: 0.85 },
+    santa: { file: 'santa_boss.mp3',     volume: 0.85 },
+  },
   COINS: { magnet: 4 },
   CAMERA: { distance: 11, height: 7.8, lookAhead: 5, fov: 62, orbit: 3.2, edgePan: 0.85, mouseLook: 0.0032 },
   FX: { particles: 420, coins: 130, projectiles: 130, snow: 1400, maxPixelRatio: 2, shake: 1 },
@@ -503,6 +508,7 @@ function bindInput() {
   });
   addEventListener('keyup', e => input.keys.delete(e.code));
   addEventListener('blur', () => { input.keys.clear(); if (game.state === 'play' && $('buy').hidden) setPaused(true); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && game.state === 'play' && $('buy').hidden) setPaused(true); });
   document.addEventListener('mouseleave', () => { input.hover = false; });
   document.addEventListener('pointerlockchange', () => { input.locked = document.pointerLockElement === renderer.domElement; });
   addEventListener('mousemove', e => {
@@ -532,7 +538,7 @@ function bindInput() {
 }
 
 /* ============================================================ AUDIO */
-const audio = { ctx: null, out: null, music: null, noise: null, muted: false, next: 0, step: 0, last: {} };
+const audio = { ctx: null, out: null, music: null, noise: null, clips: {}, muted: false, next: 0, step: 0, last: {} };
 function initAudio() {
   if (audio.ctx) { audio.ctx.resume(); return; }
   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -543,7 +549,50 @@ function initAudio() {
   audio.music = c.createGain(); audio.music.gain.value = 0.42; audio.music.connect(audio.out);
   audio.noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
   const d = audio.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  for (const name in CONFIG.CLIPS) loadClip(name);
 }
+/* ---- Song clips: Gangster Entry, giant mode and Uncanny Santa ---- */
+async function loadClip(name) {
+  const c = audio.ctx, { file, volume } = CONFIG.CLIPS[name];
+  try {
+    const res = await fetch('./sounds/' + file);
+    if (!res.ok) throw new Error(String(res.status));
+    const buffer = await c.decodeAudioData(await res.arrayBuffer()), d = buffer.getChannelData(0);
+    let sum = 0, n = 0, first = -1;
+    for (let i = 0; i < d.length; i += 8) { sum += d[i] * d[i]; n++; if (first < 0 && Math.abs(d[i]) > 0.015) first = i; }
+    // Even out loudness between files, and skip silence at the start so the clip lands on the action.
+    audio.clips[name] = { buffer, gain: null, source: null, level: volume * clamp(0.3 / Math.sqrt(sum / n || 1), 0.3, 2.5), start: Math.max(0, first / buffer.sampleRate - 0.02) };
+  } catch { console.info(`[sounds] ${file} not available, using the built-in sound`); }
+}
+function playClip(name, loop) {
+  const clip = audio.clips[name], t = audio.ctx.currentTime;
+  stopClip(name, 0.03);
+  const source = clip.source = audio.ctx.createBufferSource();
+  source.buffer = clip.buffer; source.loop = loop; source.loopStart = clip.start;
+  source.onended = () => { if (clip.source === source) clip.source = null; };
+  clip.gain = audio.ctx.createGain(); clip.gain.gain.setValueAtTime(loop ? 0 : clip.level, t); clip.gain.connect(audio.out);
+  source.connect(clip.gain); source.start(t, clip.start);
+}
+function stopClip(name, fade = 0.5) {
+  const clip = audio.clips[name];
+  if (!clip?.source) return;
+  const t = audio.ctx.currentTime;
+  clip.gain.gain.cancelScheduledValues(t); clip.gain.gain.setTargetAtTime(0, t, fade / 4); clip.source.stop(t + fade); clip.source = null;
+}
+// Decides every frame which song should be heard: Gangster Entry over giant mode over Santa over the jingle.
+function updateClips() {
+  if (!audio.ctx) return;
+  const { entry, giant, santa } = audio.clips, live = game.state === 'play' && game.dying <= 0;
+  const want = { giant: live && chaos.on.giant, santa: live && wave.phase === 'fight' && (Boolean(wave.boss) || wave.queue.includes('santa')) };
+  for (const name in want) { const clip = audio.clips[name]; if (!clip) continue; if (want[name] && !clip.source) playClip(name, true); else if (!want[name]) stopClip(name); }
+  if (!live) stopClip('entry', 0.8);
+  const t = audio.ctx.currentTime, fadeTo = (param, value) => param.setTargetAtTime(value, t, 0.09);
+  const top = entry?.source ? entry : giant?.source ? giant : santa?.source ? santa : null;
+  for (const clip of [giant, santa]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
+  fadeTo(audio.music.gain, top ? 0 : 0.42);
+}
+// Freezes every sound in place while the game is paused, so songs carry on where they stopped.
+function holdAudio(on) { if (audio.ctx) { if (on) audio.ctx.suspend(); else audio.ctx.resume(); } }
 function tone(freq, at, dur, type, vol, to, bus = audio.out) {
   const o = audio.ctx.createOscillator(), g = audio.ctx.createGain();
   o.type = type; o.frequency.setValueAtTime(freq, at); if (to) o.frequency.exponentialRampToValueAtTime(to, at + dur);
@@ -752,6 +801,7 @@ function killEnemy(e) {
   if (e.type === 'snowman') addPuddle(e.x, e.z, 2.3);
   for (let i = 0; i < (e.type === 'santa' ? 8 : 1); i++) hangOrnament(e);
   if (e.type === 'santa') {
+    if (wave.boss === e) wave.boss = null;
     slowmo(0.18, 1.5); shake(1); sfx('boom'); ring(e.x, e.z, 20, 0xffc93c, 1.2); ring(e.x, e.z, 13, 0xd42bd0, 0.8);
     burst(e.x, 4, e.z, 90, 0xffd23c, 17, 0.4); announce('Santa: acquired', 'He is your regional manager now');
     for (const g of enemies) if (g.active && g.type === 'gift') killEnemy(g);
@@ -823,7 +873,8 @@ function dash() {
 function gangsterEntry() {
   if (game.state !== 'play' || game.paused || hero.ult < 100 || game.dying > 0) return;
   hero.spin = 1; hero.safe = 2; hero.stun = 0; cam.kick = 1;
-  slowmo(CONFIG.ULT.slowmo, CONFIG.ULT.slowTime); shake(0.9); sfx('ult');
+  slowmo(CONFIG.ULT.slowmo, CONFIG.ULT.slowTime); shake(0.9);
+  if (audio.clips.entry) { playClip('entry', false); sfx('boom'); } else sfx('ult');
   announce('Gangster Entry', 'Bhai has entered the chat');
   $('bars').classList.add('on');
   for (let i = 0; i < 3; i++) ring(hero.x, hero.z, CONFIG.ULT.radius * (1 - i * 0.2), i ? 0xffe9a8 : 0xffc21a, 0.6 + i * 0.12, 0.3 + i * 0.7);
@@ -865,7 +916,7 @@ function startWave(n) {
     wave.queue.push(r < deer ? 'reindeer' : r < deer + snow ? 'snowman' : 'elf');
   }
   wave.gates = n === 1 ? [0.75, -0.75] : shuffle([...GATES]).slice(0, Math.min(4, 1 + Math.ceil(n / 2)));
-  if (boss) { wave.queue.splice(4, 0, 'santa'); announce('Uncanny Santa', 'He knows you were sleeping. He never sleeps.'); sfx('boss'); shake(0.6); }
+  if (boss) { wave.queue.splice(4, 0, 'santa'); announce('Uncanny Santa', 'He knows you were sleeping. He never sleeps.'); sfx(audio.clips.santa ? 'boom' : 'boss'); shake(0.6); }
   else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); }
 }
 const WAVE_LINES = ['They brought their own fingers', 'Everything must go. Especially them.', 'The slop is restocking', 'Hostile takeover in progress', 'Terms and conditions are attacking', 'Now with 20% more antlers'];
@@ -1006,7 +1057,7 @@ let buyTicket = 0;
 const orderCost = () => CONFIG.BUY.cost + stats.orders.length * CONFIG.BUY.costStep;
 function openBuy() {
   if (game.state !== 'play' || game.paused || game.dying > 0) return;
-  game.paused = true; input.keys.clear();
+  game.paused = true; holdAudio(true); input.keys.clear();
   if (input.locked) document.exitPointerLock();
   const poor = game.coins < orderCost();
   $('buyNote').textContent = poor ? `Delivery costs ${orderCost()} coins and you have ${game.coins}. Go collect some.` : `Type anything. It becomes a weapon. Delivery costs ${orderCost()} coins.`;
@@ -1016,7 +1067,7 @@ function openBuy() {
   if (poor) $('buyClose').focus(); else $('buyText').focus();
 }
 function setBuyDisabled(off) { for (const el of $('buyForm').querySelectorAll('input, button')) if (el.id !== 'buyClose') el.disabled = off; }
-function closeBuy() { buyTicket++; $('buy').hidden = true; document.activeElement.blur(); game.paused = false; clock.last = performance.now(); }
+function closeBuy() { buyTicket++; $('buy').hidden = true; document.activeElement.blur(); game.paused = false; holdAudio(false); clock.last = performance.now(); }
 async function submitOrder(value, typed) {
   const text = cleanText(value, CONFIG.BUY.maxChars);
   if (!text || game.coins < orderCost()) return;
@@ -1441,7 +1492,7 @@ function drawOverlay(rdt) {
 }
 function setPaused(on) {
   if (game.state !== 'play' || game.dying > 0) return;
-  game.paused = on; $('paused').hidden = !on; input.keys.clear(); clock.last = performance.now();
+  game.paused = on; holdAudio(on); $('paused').hidden = !on; input.keys.clear(); clock.last = performance.now();
   if (on && input.locked) document.exitPointerLock(); if (!on) document.activeElement.blur();
 }
 const FUNNY = /goat|duck|slipper|sock|grand|haunted|tax|divorce|fart|banana|uncle|aunt|ex\b|mother|cousin|used|angry|tiny|illegal|emotional|samosa|refund/i;
@@ -1460,7 +1511,7 @@ function gameOver() {
   $('verdict').textContent = verdict(); $('hud').hidden = true; $('touch').hidden = true; $('buy').hidden = true; $('over').hidden = false; $('again').focus();
 }
 function startGame() {
-  initAudio();
+  initAudio(); for (const name in audio.clips) stopClip(name, 0.1);
   Object.assign(game, { state: 'play', paused: false, time: 0, slow: 0, hitstop: 0, trauma: 0, score: 0, coins: CONFIG.BUY.startCoins, dying: 0 });
   Object.assign(hero, { x: 0, y: 0, z: -11, vx: 0, vy: 0, vz: 0, yaw: Math.PI, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, stun: 0, safe: 0, spin: 0, ult: CONFIG.ULT.startCharge });
   Object.assign(tree, { hp: CONFIG.TREE.hp, maxHp: CONFIG.TREE.hp, shake: 0, sqz: 0 });
@@ -1502,7 +1553,7 @@ function frame(now) {
     updateGame(dt); updateEffects(dt);
     if (game.dying > 0) { game.dying -= rdt; if (game.dying <= 0) gameOver(); }
   }
-  if (!game.paused) { updateCamera(rdt); updateMood(rdt); updateMusic(); }
+  if (!game.paused) { updateCamera(rdt); updateMood(rdt); updateClips(); updateMusic(); }
   drawEntities();
   if (game.state === 'play') updateHud(game.paused ? 0 : rdt);
   drawOverlay(game.paused ? 0 : rdt);
