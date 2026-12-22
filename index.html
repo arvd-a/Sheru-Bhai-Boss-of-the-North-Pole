@@ -98,6 +98,12 @@ kbd { display: inline-block; min-width: 1.9em; padding: .05em .45em; text-align:
 #bossCard.entry b, #bossCard.giant b, #bossCard.ally b { color: var(--gold); text-shadow: 0 5px 0 var(--gold-deep), 0 11px 0 var(--red-deep), 0 0 60px rgba(255,190,40,.7); animation: none; }
 #bossCard.outbid b { color: var(--red); text-shadow: 0 6px 0 #000, 0 0 50px rgba(0,0,0,.8); animation: none; }
 #bossCard.outbid span { background: #000; }
+#bossCard.sahur b { font-size: clamp(34px, 7.4vw, 110px); color: #ffb052; text-shadow: 0 5px 0 #7a2f10, 0 11px 0 #2a0c06, 0 0 60px rgba(255,60,20,.8); animation: none; }
+#bossCard.sahur span { background: #2a0c06; color: #ffd9a8; }
+#bossCard.finale b { font-size: clamp(32px, 7vw, 104px); color: var(--snow); text-shadow: 0 5px 0 #b3202c, 0 11px 0 #000, 0 0 60px rgba(255,120,30,.8); animation: none; }
+#bossCard.finale span { background: #000; color: var(--gold); }
+#bossCard.win b { color: var(--gold); text-shadow: 0 5px 0 var(--gold-deep), 0 11px 0 var(--red-deep); }
+#bossCard.finale { animation-duration: 3s; }
 #bossCard.entry, #bossCard.giant, #bossCard.ally, #bossCard.outbid { animation-duration: 1.4s; animation-fill-mode: both; animation-name: stamp; }
 #bossCard.ally b { font-size: clamp(30px, 6.6vw, 96px); }
 #bossCard.entry span, #bossCard.giant span, #bossCard.ally span { background: #14090d; color: var(--snow); }
@@ -129,6 +135,11 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
 .keys { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 9px 12px; margin-top: 28px; align-items: center; max-width: 580px; font-size: 15px; }
 #over, #paused { align-items: center; justify-content: center; text-align: center; background: rgba(20,15,46,.8); }
 #over .col { max-width: 700px; }
+#over.won { justify-content: flex-start; background: linear-gradient(90deg, rgba(20,15,46,.88), rgba(20,15,46,.6) 38%, transparent 62%); }
+#over.won .col { width: min(46%, 600px); }
+#over.won h2 { color: var(--gold); text-shadow: 0 5px 0 var(--gold-deep), 0 10px 0 #000; }
+#rule { margin-left: 12px; background: var(--cash); box-shadow: 0 7px 0 #1d6b3a; } #rule:active { box-shadow: 0 1px 0 #1d6b3a; }
+@media (max-aspect-ratio: 1/1) { #over.won { align-items: flex-end; background: linear-gradient(0deg, rgba(20,15,46,.94) 45%, transparent 72%); } #over.won .col { width: 100%; } #over.won #verdict { margin: 8px auto 14px; } #rule { margin: 14px 0 0; } }
 #over h2, #paused h2 { font: clamp(40px, 8vw, 96px)/1 var(--sign); color: var(--red); text-shadow: 0 5px 0 #000; }
 #paused h2 { color: var(--gold); }
 #lostLine { margin: 10px 0 14px; font-size: clamp(19px, 2.4vw, 27px); font-weight: 800; }
@@ -279,11 +290,11 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
     <div class="num" id="finalScore"></div>
     <div id="finalBest"></div>
     <p id="verdict"></p>
-    <button class="go" id="again">Buy again</button>
+    <button class="go" id="again">Buy again</button> <button class="go" id="rule" hidden>Keep ruling</button>
     <p style="margin-top:14px">or press <kbd>R</kbd></p>
   </div>
 </section>
 
-<script type="module" src="./main.js?v=2.5"></script>
+<script type="module" src="./main.js?v=2.6"></script>
 </body>
 </html>

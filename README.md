@@ -23,9 +23,21 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 
 **Mukhathala Sravanan**, the friend you call when it gets serious.
 
+![Tung Tung Tung Sahur, a giant wooden log with a face, tilting his head at the camera](docs/sahur.jpg)
+
+**Tung Tung Tung Sahur**, the final boss. He was in the box all along.
+
+![Tiger Muthuvel Pandian in black glasses and a white shirt, a rocket launcher on his shoulder](docs/tiger.jpg)
+
+**Tiger Muthuvel Pandian**, who comes out of retirement for the finale.
+
+![Sheru Bhai, Tiger Muthuvel Pandian and Mukhathala Sravanan beside a sign that says North Pole, sold](docs/victory.jpg)
+
+**The ending:** old friends, one rocket launcher and a signed deed.
+
 ## How to play
 
-**Goal:** protect the tree and survive as many waves as you can. There are two ways to lose:
+**Goal:** protect the tree, beat the four bosses and buy the North Pole. Defeat Tung Tung Tung Sahur on wave 6 and you win. After that, **Keep ruling** plays on for a higher score. There are two ways to lose:
 
 - **Bankrupt:** the tree's HP reaches zero.
 - **Outbid:** a boss empties Sheru's own health bar in a duel.
@@ -55,8 +67,8 @@ Normal enemies can't kill Sheru. They only knock him around and make him drop co
 | L | Toggle mouse-look camera |
 | P or Esc | Pause |
 | M | Mute |
-| R | Restart after game over |
-| Enter or click | Skip a boss's entrance or victory scene |
+| R | Restart after winning or losing |
+| Enter or click | Skip a boss's entrance or victory scene, or jump to the end of the finale |
 | Enter | Skip the Gangster Entry, Giant Bhai and Sravanan scenes |
 
 **On a phone or tablet:** put your left thumb anywhere on the lower left to steer. Sheru aims and throws by himself, even while running away. Dash, Entry, Giant, Mace (Sravanan) and Buy are on the right; tap Dash without steering to jump back from danger. There is a pause button at the top right, and a tap skips boss scenes. Enemies and bosses are a bit weaker than on a computer. Landscape shows more of the arena.
@@ -71,6 +83,7 @@ Normal enemies can't kill Sheru. They only knock him around and make him drop co
 | Naqli Bhai | Boss on waves 3, 9, 15 and so on. "Naqli" means counterfeit: he is a copy of Sheru in a black suit |
 | Pacha Marco | Boss on waves 5, 11, 17 and so on. Big, green ("pacha") and very serious about parking |
 | Uncanny Santa | Boss on waves 6, 12, 18 and so on |
+| Tung Tung Tung Sahur | The final boss. Breaks out of Santa's body as soon as you beat him |
 
 ### Boss fights
 
@@ -81,13 +94,15 @@ Boss waves are one-on-one duels, each with its own cutscene and music. The bosse
 - Red circles on the ground show where a big attack will land. Leave before they fill up, or dash through the hit.
 - Bosses drop coins as they lose health, and every coin heals Sheru by 1.
 - Giant Bhai works in duels. Sravanan can't end one alone: he takes a quarter of the boss's full health.
-- Below 45% health a boss gets angry: faster, with double leaps, dashes, charges or shockwaves.
+- Below 45% health a boss gets angry: faster, with extra leaps, dashes, charges or shockwaves.
+- Wave 6 has two duels in a row. Sheru starts the second one with full health and a new weapon.
 
 | Boss | Attacks |
 |---|---|
 | Naqli Bhai | Throws fake cash, dashes at you, and charges his own Naqli Entry. Hide behind the tree to block the cash, or shred it with a dash |
 | Pacha Marco | Charges down a red lane, slams the ground so a shockwave rolls outwards (dash through it), and throws crates. Bait his charge into the tree or the edge of the arena: he gets dizzy and takes double damage |
-| Uncanny Santa | The final boss, and the hardest. Stomps with a shockwave, leaps onto your position, calls down a storm of falling gifts, throws gifts that explode, and glitches out of sight to reappear behind you. Below 45% health he leaps three times in a row |
+| Uncanny Santa | Stomps with a shockwave, leaps onto your position, calls down a storm of falling gifts, throws gifts that explode, and glitches out of sight to reappear behind you. Below 45% health he leaps three times in a row |
+| Tung Tung Tung Sahur | The hardest boss. Three hopping slams in a row (TUNG, TUNG, SAHUR), a thrown bat that comes back, a drum solo that sends out one shockwave per beat, and sprints down a red lane. After the drum solo his bat gets stuck for a moment: hit him then |
 
 ### Upgrades
 
@@ -106,6 +121,7 @@ You are offered 3 of these after every wave:
 ### Tips
 
 - When Santa vanishes, dash straight away: he comes back behind you with a stomp ready. In the gift storm, keep moving and change direction.
+- Against Sahur, count the beats: dash through each shockwave of the drum solo, and sidestep the bat twice, because it comes back.
 - Shoot Santa's gifts before they go off. The blast then hurts him instead of you.
 - Go for reindeer while they shake. That is your warning before the charge.
 - Every ornament helps: they raise the tree's HP and your throw speed, up to 150 ornaments.
@@ -148,7 +164,7 @@ index.html       page, styles and menus
 main.js          the whole game; all settings are in CONFIG at the top
 worker.js        Cloudflare Worker proxy for AI Buy Orders
 wrangler.toml    worker settings and rate limit
-models/          the eight 3D models (.glb); Naqli Bhai reuses Sheru's
+models/          the ten 3D models (.glb); Naqli Bhai reuses Sheru's
 sounds/          song clips for the big moments (.mp3, .m4a)
 docs/            README screenshots
 ```
@@ -170,19 +186,21 @@ Useful settings in `CONFIG`:
 | `ALLY` | Sravanan: first wait, rest time and his hit on bosses |
 | `DUEL` | Boss fights: Sheru's health, coin healing, boss growth |
 | `TOUCH` | Difficulty on phones and tablets; 1 means the same as desktop |
-| `CINEMATICS` | Set to `false` to remove the Gangster Entry, Giant Bhai, Sravanan and defeat scenes |
+| `CINEMATICS` | Set to `false` to remove the Gangster Entry, Giant Bhai, Sravanan and defeat scenes, and shorten the finale to its last shot |
 | `BOSS_INTRO` | Set to `false` to remove the boss entrance scenes |
 | `WAVES.naqliOn`, `WAVES.marcoOn` | When Naqli Bhai and Pacha Marco appear in each set of six waves; -1 removes them |
+| `WAVES.finale` | Set to `false` to remove Sahur and the ending; the game is then endless |
+| `SAHUR`, `ENEMIES.sahur` | Sahur's size, health and damage |
 | `CLIPS` | Song files and their volumes |
 | `FLEX` | How bendy the characters are: 0 is stiff, 1.4 is rubbery |
 
 ## How it works
 
 - Most models have no skeletons. A vertex shader bends them around joint positions set in `CONFIG.MODELS`, which gives walking, throwing and wobbling at little cost.
-- Mukhathala Sravanan and Pacha Marco have real skeletons. Their poses run through springs, and their arms and legs are solved from hand and foot positions. Sravanan's shawl is simulated cloth, and Marco's belly has its own bone and physics.
+- Mukhathala Sravanan, Pacha Marco, Sahur and Tiger Muthuvel Pandian have real skeletons. Their poses run through springs, and their arms and legs are solved from hand and foot positions. Sravanan's shawl is simulated cloth, and Marco's belly has its own bone and physics.
 - The cutscenes are played live in the game world with scripted cameras, so there are no video files.
 - Naqli Bhai is Sheru's model with the suit dyed black in the shader.
 - Enemies, projectiles, coins and particles are pooled and instanced, so large crowds need few draw calls.
-- The jingle and sound effects are generated with WebAudio. Six song clips in `sounds/` play for Gangster Entry, Giant Bhai, Sravanan and the three bosses.
+- The jingle and sound effects are generated with WebAudio. Eight song clips in `sounds/` play for Gangster Entry, Giant Bhai, Sravanan, the four bosses and the finale. Sahur's breakout and the finale are cut to the beat of their songs.
 
 Built with [Three.js](https://threejs.org) and [Claude Code](https://claude.com/claude-code).

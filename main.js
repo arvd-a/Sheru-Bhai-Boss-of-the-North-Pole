@@ -33,6 +33,7 @@ const CONFIG = {
     santa:    { hp: 3400, speed: 5.9, dmg: 20, every: 0.9, radius: 2.8, score: 500, coins: 30, ult: 40, special: 2.4, stomp: 7.5, leap: 6.8, leapDmg: 22, quakeDmg: 8, stormDmg: 8, stormGifts: 8, boss: true },
     naqli:    { hp: 2100, speed: 7.5, dmg: 20, every: 1.25, radius: 1.2, score: 400, coins: 24, ult: 35, dash: 32, dashDmg: 11, noteDmg: 4, blast: 9.5, boss: true },
     marco:    { hp: 3000, speed: 4.6, dmg: 18, every: 1.5, radius: 2.1, score: 450, coins: 28, ult: 38, special: 2.6, slam: 7, quakeDmg: 11, charge: 27, chargeDmg: 22, crateDmg: 13, dizzy: 2, boss: true },
+    sahur:    { hp: 3600, speed: 6.6, dmg: 12, every: 1.1, radius: 2, score: 1000, coins: 40, ult: 50, special: 2.2, slam: 5.4, quakeDmg: 6, charge: 29, chargeDmg: 14, batDmg: 9, boss: true },
     gift:     { hp: 14,  speed: 0,   dmg: 16, every: 9,   radius: 0.9, score: 5,   coins: 1, ult: 1, fuse: 2.4, blast: 5 },
   },
   DUEL: {                     // boss fights: one on one, the tree is off limits
@@ -46,7 +47,8 @@ const CONFIG = {
   },
   MAX_ENEMIES: 60,
   // Bosses repeat every bossEvery waves. In each set of six: Naqli Bhai on the 3rd, Pacha Marco on the 5th, Uncanny Santa on the 6th. Use -1 to fire Naqli or Marco.
-  WAVES: { base: 9, perWave: 5, max: 100, interval: 0.95, intervalStep: 0.07, minInterval: 0.2, hpGrowth: 0.13, hpCompound: 1.06, dmgGrowth: 0.06, speedGrowth: 0.025, bossEvery: 6, naqliOn: 3, marcoOn: 5, shopTime: 10 },
+  // finale: Tung Tung Tung Sahur breaks out of the beaten Santa, and beating him wins the game. false = Santa is just another boss.
+  WAVES: { base: 9, perWave: 5, max: 100, interval: 0.95, intervalStep: 0.07, minInterval: 0.2, hpGrowth: 0.13, hpCompound: 1.06, dmgGrowth: 0.06, speedGrowth: 0.025, bossEvery: 6, naqliOn: 3, marcoOn: 5, finale: true, shopTime: 10 },
   CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3 },
   ULT: { startCharge: 45, radius: 21, damage: 170, slowmo: 0.22, slowTime: 1.15 },
   // Giant Bhai: charges from the same hits and sales as Gangster Entry, but slower (charge 0.5 = twice as long).
@@ -54,6 +56,8 @@ const CONFIG = {
   // Mukhathala Sravanan: wipes out the whole wave, then rests. Times in seconds of fighting. bossCut = share of a boss's full health.
   // Pacha Marco has a real skeleton, like Sravanan.
   MARCO: { file: 'marco.glb', height: 5.6 },
+  SAHUR: { file: 'sahur.glb', height: 8.8 },
+  TIGER: { file: 'tiger.glb', height: 3.8 },
   ALLY: { file: 'sravanan.glb', height: 4.4, firstWait: 45, cooldown: 100, bossCut: 0.25 },
   BUY: { cost: 15, costStep: 5, startCoins: 30, duration: 32, maxChars: 40 },
   CINEMATICS: true,           // false = Gangster Entry, giant mode and Sravanan happen instantly
@@ -64,6 +68,8 @@ const CONFIG = {
     santa: { file: 'santa_boss.mp3',     volume: 0.85 },
     naqli: { file: 'naqli_entry.mp3',    volume: 0.9 },
     marco: { file: 'marco.mp3',          volume: 0.85, loopFrom: 5.65, loopTo: 20.05 }, // the quiet intro plays once, then the loud part repeats on the beat
+    sahur: { file: 'sahur.mp3',          volume: 1 },
+    hukum: { file: 'hukum.mp3',          volume: 0.95, loopFrom: 9.25, loopTo: 25.25 }, // the finale is timed to the drop at 9.25s
     sravanan: { file: 'sravanan_fire.m4a', volume: 0.95, from: 73.98, length: 18 }, // from: chosen so the big hit at 76.03s falls on his landing
   },
   COINS: { magnet: 4 },
@@ -375,7 +381,7 @@ function installModel(name, source, rig) {
 // The built-in cast is installed first, so the game is playable at once. Each GLB replaces its stand-in when it arrives.
 function loadAssets() {
   for (const name in CONFIG.MODELS) installModel(name, proceduralParts(name), BUILTIN_RIGS[name]);
-  buildAllyStandIn(); buildMarcoStandIn();
+  buildAllyStandIn(); buildMarcoStandIn(); buildSahurStandIn(); buildTiger();
   if (!CONFIG.USE_GLB_MODELS) return;
   const loader = new GLTFLoader();
   loader.loadAsync('./models/' + CONFIG.MARCO.file).then(gltf => {
@@ -383,6 +389,17 @@ function loadAssets() {
     gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; marcoSkin = o.material; marcoSkin.emissiveMap = marcoSkin.map; marcoSkin.emissive.set(0xffffff); marcoSkin.emissiveIntensity = 0.3; });
     installMarco(gltf.scene, k => gltf.scene.getObjectByName(k));
   }).catch(() => console.info(`[models] ${CONFIG.MARCO.file} not available, using the built-in Marco`));
+  loader.loadAsync('./models/' + CONFIG.SAHUR.file).then(gltf => {
+    for (const k in SAHUR_JOINTS) if (!gltf.scene.getObjectByName(k)) throw new Error('bone ' + k);
+    gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; const m = sahur.skin = o.material; m.emissiveMap = m.map; m.emissive.set(0xffffff); });
+    installFigure(sahur, gltf.scene, k => gltf.scene.getObjectByName(k));
+  }).catch(() => console.info(`[models] ${CONFIG.SAHUR.file} not available, using the built-in Sahur`));
+  loader.loadAsync('./models/' + CONFIG.TIGER.file).then(gltf => {
+    const gun = tiger.rig.bones.gun, find = k => k === 'gun' ? gun : gltf.scene.getObjectByName(k);
+    for (const k in TIGER_JOINTS) if (!find(k)) throw new Error('bone ' + k);
+    gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; const m = tiger.skin = o.material; m.emissiveMap = m.map; m.emissive.set(0xffffff); });
+    installFigure(tiger, gltf.scene, find); gltf.scene.add(gun);
+  }).catch(() => console.info(`[models] ${CONFIG.TIGER.file} not available, using the built-in Tiger`));
   loader.loadAsync('./models/' + CONFIG.ALLY.file).then(gltf => {
     for (const k in ALLY_JOINTS) if (!gltf.scene.getObjectByName(k)) throw new Error('bone ' + k);
     gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; const m = o.material; if (m.map) { m.emissiveMap = m.map; m.emissive.set(0xffffff); m.emissiveIntensity = 0.34; } });
@@ -417,7 +434,7 @@ function installAlly(object, find) { allyBody.clear(); allyBody.add(object); all
 function jointTree(joints, rest) {
   const nodes = {}, root = new THREE.Group();
   for (const k in joints) { const parent = joints[k][0]; nodes[k] = new THREE.Object3D(); nodes[k].position.copy(rest[k]); if (parent) nodes[k].position.sub(rest[parent]); (parent ? nodes[parent] : root).add(nodes[k]); }
-  const put = (k, list) => { const mesh = new THREE.Mesh(mergeGeometries(list).translate(-rest[k].x, -rest[k].y, -rest[k].z), lowPoly); mesh.castShadow = true; mesh.frustumCulled = false; nodes[k].add(mesh); return mesh; };
+  const put = (k, list, material = lowPoly) => { const mesh = new THREE.Mesh(mergeGeometries(list).translate(-rest[k].x, -rest[k].y, -rest[k].z), material); mesh.castShadow = true; mesh.frustumCulled = false; nodes[k].add(mesh); return mesh; };
   return { nodes, root, put };
 }
 function limb(a, b, r, color) { const d = b.clone().sub(a), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()), 'YXZ'); return prim(CYL, color, (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, e.x, e.y, e.z, r, d.length(), r); }
@@ -614,7 +631,7 @@ function bindInput() {
     else if (e.code === 'KeyL') { if (input.locked) document.exitPointerLock(); else renderer.domElement.requestPointerLock(); }
     else if (e.code.startsWith('Digit')) choosePower(+e.code.slice(5) - 1);
   });
-  addEventListener('pointerdown', e => { if (cut.on && (cut.boss || cut.foe || cut.kind === 'ally') && !game.paused && cut.t > 0.8 && !e.target.closest('button')) endCutscene(); });
+  addEventListener('pointerdown', e => { if (cut.on && (cut.boss || cut.foe || cut.kind === 'ally' || cut.kind === 'finale') && !game.paused && cut.t > 0.8 && !e.target.closest('button')) endCutscene(); });
   addEventListener('keyup', e => input.keys.delete(e.code));
   addEventListener('blur', () => { input.keys.clear(); if (game.state === 'play' && $('buy').hidden) setPaused(true); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && game.state === 'play' && $('buy').hidden) setPaused(true); });
@@ -627,6 +644,7 @@ function bindInput() {
   // Buttons keep keyboard focus after a click, and Space would press them again mid-fight.
   $('hud').addEventListener('click', () => document.activeElement.blur());
   $('start').onclick = $('again').onclick = startGame;
+  $('rule').onclick = keepRuling;
   $('resume').onclick = () => setPaused(false);
   $('mute').onclick = toggleMute;
   $('ultSlot').onclick = gangsterEntry; $('giantSlot').onclick = goGiant; $('allySlot').onclick = callSravanan; $('buySlot').onclick = openBuy;
@@ -702,15 +720,15 @@ function stopClip(name, fade = 0.5) {
 // then the song underneath comes back: Sravanan or Gangster Entry, then giant mode, then the boss theme, then the jingle.
 function updateClips() {
   if (!audio.ctx) return;
-  const { entry, giant: big, santa, naqli, marco, sravanan } = audio.clips, live = game.state === 'play' && game.dying <= 0;
-  const want = { giant: live && giant.on, santa: live && wave.boss?.type === 'santa', naqli: live && wave.boss?.type === 'naqli', marco: live && wave.boss?.type === 'marco' };
+  const { entry, giant: big, santa, naqli, marco, sahur: tung, hukum, sravanan } = audio.clips, live = game.state === 'play' && game.dying <= 0, hush = wave.rising > 0 || cut.on && cut.kind === 'sahur' && cut.t < BIRTH.tung; // dead silence around Santa's body
+  const want = { giant: live && giant.on, santa: live && wave.boss?.type === 'santa', naqli: live && wave.boss?.type === 'naqli', marco: live && wave.boss?.type === 'marco', sahur: live && wave.boss?.type === 'sahur' && !hush, hukum: cut.on && cut.kind === 'finale' };
   for (const name in want) { const clip = audio.clips[name]; if (!clip) continue; if (want[name] && !clip.source) playClip(name, true); else if (!want[name]) stopClip(name); }
   if (!live) { stopClip('entry', 0.8); stopClip('sravanan', 0.8); }
   const t = audio.ctx.currentTime, fadeTo = (param, value) => param.setTargetAtTime(value, t, 0.09);
-  const boss = [santa, naqli, marco].find(clip => clip?.source), power = sravanan?.source ? sravanan : entry?.source ? entry : big?.source ? big : null;
-  const top = cut.on && (cut.boss || cut.kind === 'outbid') ? boss || power : power || boss;
-  for (const clip of [big, santa, naqli, marco]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
-  fadeTo(audio.music.gain, top || (cut.on && cut.kind === 'ally') ? 0 : 0.42);
+  const boss = [santa, naqli, marco, tung].find(clip => clip?.source), power = sravanan?.source ? sravanan : entry?.source ? entry : big?.source ? big : null;
+  const top = hukum?.source ? hukum : cut.on && (cut.boss || cut.kind === 'outbid') ? boss || power : power || boss;
+  for (const clip of [big, santa, naqli, marco, tung, hukum]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
+  fadeTo(audio.music.gain, top || hush || (cut.on && cut.kind === 'ally') ? 0 : 0.42);
 }
 // Freezes every sound in place while the game is paused, so songs carry on where they stopped.
 function holdAudio(on) { if (audio.ctx) { if (on) audio.ctx.suspend(); else audio.ctx.resume(); } }
@@ -733,6 +751,7 @@ const SFX = {
   coin: t => { coinStreak = t - coinStreakAt < 0.6 ? Math.min(coinStreak + 1, 14) : 0; coinStreakAt = t; const f = 880 * Math.pow(2, coinStreak / 12); tone(f, t, 0.06, 'sine', 0.16); tone(f * 1.5, t + 0.04, 0.16, 'sine', 0.14); },
   dash: t => { hiss(t, 0.22, 0.4, 700, 'highpass'); tone(200, t, 0.18, 'sawtooth', 0.08, 700); },
   thud: t => { tone(110, t, 0.24, 'sine', 0.55, 38); hiss(t, 0.09, 0.2, 380); },
+  knock: t => { tone(420, t, 0.07, 'square', 0.3, 190); tone(205, t, 0.16, 'triangle', 0.7, 88); hiss(t, 0.035, 0.45, 1900); },
   boom: t => { tone(150, t, 0.6, 'sine', 0.8, 28); hiss(t, 0.5, 0.55, 480, 'lowpass'); },
   ult: t => { tone(55, t, 1.5, 'sawtooth', 0.4, 27); tone(110, t, 1.3, 'square', 0.15, 41); hiss(t, 1.2, 0.7, 300, 'lowpass'); [392, 494, 587, 784].forEach((f, i) => tone(f, t + 0.1 + i * 0.09, 0.8, 'sawtooth', 0.1)); },
   rise: t => { tone(48, t, 1.5, 'sawtooth', 0.22, 330); tone(96, t, 1.5, 'square', 0.07, 660); hiss(t, 1.5, 0.16, 900, 'highpass'); },
@@ -784,7 +803,7 @@ const cam = { yaw: 0, pos: new THREE.Vector3(0, 6, -20), look: new THREE.Vector3
 const hero = { x: 0, y: 0, z: -10, vx: 0, vy: 0, vz: 0, yaw: Math.PI, scale: 1, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, dashX: 0, dashZ: 1, stun: 0, safe: 0, step: 0, spin: 0, stomp: 0, ult: 0, side: 1, pointing: false, thrown: 9, run: 0, hips: 0, hp: 100, lag: 0, lagV: 0, bow: 0, bowV: 0 };
 const tree = { hp: 1, maxHp: 1, shake: 0, sqz: 0, opacity: 1, yaw: Math.PI };
 const mods = { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 };
-const stats = { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null };
+const stats = { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null, won: false };
 
 const enemies = Array.from({ length: CONFIG.MAX_ENEMIES + 30 }, () => ({ active: false, type: 'elf', def: CONFIG.ENEMIES.elf, uid: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, hp: 1, maxHp: 1, yaw: 0, phase: 0, flash: 0, freeze: 0, attack: 0, lunge: 0, state: 0, timer: 0, dx: 0, dz: 1, size: 1, stomped: 0, run: 0, lag: 0, lagV: 0, bow: 0, bowV: 0, hand: 1, combo: 0, stage: 0, again: false, stateAt: 0, fromX: 0, fromZ: 0, toX: 0, toZ: 0, thrown: 0, let: false, second: 0, ghost: false }));
 let nextUid = 1, aliveCount = 0;
@@ -825,7 +844,7 @@ function buildEntities() {
   coinMesh = makePool(new THREE.CylinderGeometry(0.3, 0.3, 0.08, 10).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xffc21a, emissive: 0x9a6500 }), coins.length);
   particleMesh = makePool(BOX, new THREE.MeshBasicMaterial(), particles.length);
   puddleMesh = makePool(new THREE.CircleGeometry(1, 18).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x7cc8ff, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.62, depthWrite: false }), puddles.length);
-  blobMesh = makePool(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x1a1440, transparent: true, opacity: 0.34, depthWrite: false }), enemies.length + guards.length);
+  blobMesh = makePool(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x1a1440, transparent: true, opacity: 0.34, depthWrite: false }), enemies.length + guards.length + 2);
   boltMesh = makePool(new THREE.BoxGeometry(0.13, 0.13, 1), new THREE.MeshBasicMaterial({ color: 0x9ff4ff }), bolts.length);
   scene.add(cashMesh, fakeMesh, giftMesh, coinMesh, particleMesh, puddleMesh, blobMesh, boltMesh);
   const ringGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
@@ -910,9 +929,9 @@ function charge(points) {
   hero.ult = Math.min(100, hero.ult + points); if (!giant.on) giant.charge = Math.min(100, giant.charge + points * CONFIG.GIANT.charge);
 }
 const scoreMult = () => chaos.active.length > 1 ? CONFIG.CHAOS.stackMult : chaos.on.surge ? CONFIG.CHAOS.surgeMult : 1;
-const heightOf = type => type === 'marco' ? CONFIG.MARCO.height : CONFIG.MODELS[type]?.height ?? 1.4;
-const tallTarget = e => e.type === 'santa' || e.type === 'marco';
-const midY = e => e.y + (e.type === 'santa' ? 3.4 : e.type === 'naqli' ? 2.1 : e.type === 'marco' ? 2.9 : e.type === 'gift' ? 0.7 : 1.3);
+const heightOf = type => CONFIG[type.toUpperCase()]?.height ?? CONFIG.MODELS[type]?.height ?? 1.4;
+const tallTarget = e => ['santa', 'marco', 'sahur'].includes(e.type);
+const midY = e => e.y + (e.type === 'santa' ? 3.4 : e.type === 'naqli' ? 2.1 : e.type === 'marco' ? 2.9 : e.type === 'sahur' ? 4 : e.type === 'gift' ? 0.7 : 1.3);
 function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
   if (!e.active || e.ghost || stats.lostTo || game.dying > 0) return; // glitched away, or the fight is already lost
   if (e.type === 'marco' && e.state === 5) dmg *= 2; // dizzy
@@ -952,6 +971,8 @@ function killEnemy(e) {
     burst(e.x, 4, e.z, 90, 0xffd23c, 17, 0.4); announce(...BOSS_BEATEN[e.type]);
     for (const f of fakes) f.life = 0;
     for (const g of enemies) if (g.active && g.type === 'gift') killEnemy(g);
+    if (e.type === 'santa' && CONFIG.WAVES.finale) { dropHusk(e); wave.rising = 2; }
+    if (e.type === 'sahur') { sahur.film = true; Object.assign(sahur, { y: 0, run: 0, flash: 0, frozen: false }); setFigure(sahur, 'kneel'); wave.ending = 1.1; }
   } else hitstop(0.018);
 }
 function explodeGift(e, byPlayer) {
@@ -966,7 +987,7 @@ function blast(x, z, radius, dmg, knock, freeze = 0, color = '#ffd98a') {
     if (!e.active) continue;
     const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz);
     if (d > radius + e.def.radius) continue;
-    if (freeze && !(e.def.boss && e.state > 1)) e.freeze = Math.max(e.freeze, e.def.boss ? freeze * 0.35 : freeze);
+    if (freeze && !(e.def.boss && e.state > (e.type === 'sahur' ? 0 : 1))) e.freeze = Math.max(e.freeze, e.def.boss ? freeze * 0.35 : freeze);
     damageEnemy(e, dmg * (1 - 0.35 * d / radius), dx / (d || 1), dz / (d || 1), knock, color);
   }
 }
@@ -983,7 +1004,7 @@ function hangOrnament(e) {
   if (ornaments.length < CONFIG.ORNAMENT.max) { o = { spot: freeSpots.pop(), sx: 0, sy: 0, sz: 0, t: 0, size: 1, dirty: true }; ornaments.push(o); } else o = pick(ornaments);
   const s = Math.sin(tree.yaw), c = Math.cos(tree.yaw); o.sx = c * e.x - s * e.z; o.sy = midY(e); o.sz = s * e.x + c * e.z; // world to tree space
   o.t = 0; o.size = e.def.boss ? 0.55 : rand(0.27, 0.4); o.dirty = true;
-  const colors = { elf: [0x35d45a, 0xff3b4f], snowman: [0xffffff, 0x6cc6ff], reindeer: [0xffb21a, 0xff6a2a], santa: [0xff2ad0, 0x35e0ff], naqli: [0x2a2433, 0xffc21a], marco: [0x7ec13a, 0x7a3fa0] }[e.type];
+  const colors = { elf: [0x35d45a, 0xff3b4f], snowman: [0xffffff, 0x6cc6ff], reindeer: [0xffb21a, 0xff6a2a], santa: [0xff2ad0, 0x35e0ff], naqli: [0x2a2433, 0xffc21a], marco: [0x7ec13a, 0x7a3fa0], sahur: [0x8a4a2a, 0xffb052] }[e.type];
   ornamentMesh.setColorAt(ornaments.indexOf(o), _c.set(pick(colors))); ornamentMesh.instanceColor.needsUpdate = true;
   if (++stats.hung > CONFIG.ORNAMENT.max) return; // a full tree still swaps ornaments, but the buffs stop
   if (stats.hung % 2) { tree.maxHp += CONFIG.ORNAMENT.hp * 2; tree.hp += CONFIG.ORNAMENT.hp * 2; } else mods.fire += CONFIG.ORNAMENT.fire * 2;
@@ -1018,7 +1039,7 @@ function hurtHero(base, dx, dz, force, grace = 0.85) {
     for (const list of [shots, specials, fakes, coins]) for (const o of list) o.life = 0;
     for (const o of specials) o.group.visible = false;
     for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
-    clearMarcoAttacks();
+    clearBossAttacks();
     burst(hero.x, 2, hero.z, 90, 0x54d67a, 15, 0.34);
     if (CONFIG.CINEMATICS) startDefeat(); else { game.dying = 1.6; slowmo(0.2, 1.5); announce('Outbid!', BOSS_CARDS[wave.boss.type].name + ' owns the North Pole now'); }
   }
@@ -1292,7 +1313,7 @@ const quakes = Array.from({ length: 5 }, () => ({ life: 0, x: 0, z: 0, r: 0, dmg
 const CRATE_AIR = 1.05, laneMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5), new THREE.MeshBasicMaterial({ color: 0xff2438, transparent: true, opacity: 0.4, depthWrite: false, fog: false }));
 laneMesh.visible = false; laneMesh.position.y = 0.1; scene.add(laneMesh);
 for (const q of quakes) { q.mesh = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff8a1c, transparent: true, depthWrite: false, fog: false })); q.mesh.visible = false; scene.add(q.mesh); }
-function clearMarcoAttacks() { laneMesh.visible = false; for (const c of crates) c.life = 0; for (const q of quakes) { q.life = 0; q.mesh.visible = false; } }
+function clearBossAttacks() { laneMesh.visible = false; holdBat(true); for (const c of crates) c.life = 0; for (const q of quakes) { q.life = 0; q.mesh.visible = false; } }
 function addQuake(x, z, dmg) { const q = quakes.find(o => o.life <= 0); if (!q) return; Object.assign(q, { life: 1.15, x, z, r: 2, dmg }); q.mesh.position.set(x, 0.18, z); q.mesh.visible = true; }
 function updateMarcoAttacks(dt) {
   for (const q of quakes) {
@@ -1363,8 +1384,17 @@ function aimTarget() {
 }
 
 /* ============================================================ SPAWNER / WAVES */
-const wave = { duel: false, fifths: 5, n: 0, phase: 'fight', queue: [], timer: 0, gates: [], boss: null, shop: 0, chosen: false };
+const wave = { duel: false, rising: 0, ending: 0, fifths: 5, // rising, ending: seconds until Sahur's entrance and the finale
+  n: 0, phase: 'fight', queue: [], timer: 0, gates: [], boss: null, shop: 0, chosen: false };
 const GATES = [0.5, 4.5, 8.5, 12.5].map(i => i / 16 * TAU);
+// Before a duel or the finale: no chaos, no extras, no other songs. Unused giant time is refunded.
+function quietStage() {
+  endChaos(); chaos.timer = Math.max(chaos.timer, 6);
+  if (giant.on) { giant.charge = 100 * Math.max(0, giant.left) / CONFIG.GIANT.duration; endGiant(); }
+  for (const e of enemies) if (e.active) { e.active = false; aliveCount--; burst(e.x, 1, e.z, 10, 0xffffff, 6, 0.26); } // a duel means a duel
+  for (const c of coins) if (c.life > 0) { c.life = 0; game.coins++; } // pocketed, so they do not block the view
+  stopClip('entry', 0.3); stopClip('sravanan', 0.3); hideAlly(); // his music, his moment
+}
 function startWave(n) {
   const W = CONFIG.WAVES, count = Math.min(W.max, W.base + n * W.perWave), boss = n % W.bossEvery === 0 ? 'santa' : n % W.bossEvery === W.naqliOn ? 'naqli' : n % W.bossEvery === W.marcoOn ? 'marco' : null;
   wave.n = n; wave.phase = 'fight'; wave.boss = null; wave.timer = 0.2; $('shop').hidden = true;
@@ -1375,13 +1405,9 @@ function startWave(n) {
   }
   wave.gates = n === 1 ? [0.75, -0.75] : shuffle([...GATES]).slice(0, Math.min(4, 1 + Math.ceil(n / 2)));
   if (boss) {
-    endChaos(); chaos.timer = Math.max(chaos.timer, 6);
-    if (giant.on) { giant.charge = 100 * Math.max(0, giant.left) / CONFIG.GIANT.duration; endGiant(); } // unused giant time is refunded before a duel
-    const a = wave.gates[0], r = CONFIG.ARENA.spawnRadius;
-    for (const e of enemies) if (e.active) { e.active = false; aliveCount--; burst(e.x, 1, e.z, 10, 0xffffff, 6, 0.26); } // a duel means a duel
+    quietStage(); const a = wave.gates[0], r = CONFIG.ARENA.spawnRadius;
     wave.boss = spawnEnemy(boss, Math.sin(a) * r, Math.cos(a) * r);
     if (!audio.clips[boss]) sfx('boss');
-    stopClip('entry', 0.3); stopClip('sravanan', 0.3); // his music, his moment
     if (CONFIG.BOSS_INTRO) startCutscene(wave.boss, a); else { shake(0.6); startDuel(); }
   }
   else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); }
@@ -1401,7 +1427,7 @@ function startDuel() {
 function endDuel() {
   wave.boss = null; wave.duel = false; weapon.duel = weapon.item = null; hero.safe = 2;
   for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
-  clearMarcoAttacks();
+  clearBossAttacks();
   if (weapon.saved) { weapon.item = weapon.saved.item; weapon.left = weapon.saved.left; dressSpecials(weapon.item); weapon.saved = null; }
 }
 function updateWaves(dt) {
@@ -1410,6 +1436,8 @@ function updateWaves(dt) {
     if (wave.shop <= 0) { if (!wave.chosen) choosePower(Math.random() * 3 | 0); startWave(wave.n + 1); }
     return;
   }
+  if (wave.rising > 0) { if ((wave.rising -= dt) <= 0) raiseSahur(); return; }
+  if (wave.ending > 0) { if ((wave.ending -= dt) <= 0) startFinale(); return; }
   wave.timer -= dt;
   if (wave.queue.length && wave.timer <= 0 && aliveCount < CONFIG.MAX_ENEMIES) {
     const W = CONFIG.WAVES, type = wave.queue.shift(), all = chaos.on.allsides;
@@ -1456,9 +1484,10 @@ const BOSS_CARDS = {
   santa: { name: 'Uncanny Santa', text: "He sees you when you're shopping" },
   naqli: { name: 'Naqli Bhai', text: 'Certified pre-owned gangster' },
   marco: { name: 'Pacha Marco', text: 'Head of parking enforcement' },
+  sahur: { name: 'Tung Tung Tung Sahur', text: 'He was in the box all along' },
 };
-const BOSS_BEATEN = { santa: ['Santa: acquired', 'He is your regional manager now'], naqli: ['Fake returned', 'There is only one Bhai'], marco: ['Marco: towed', 'He parked himself in the wrong league'] };
-const BOSS_ANGRY = { santa: 'NAUGHTY LIST!', naqli: 'FULL PRICE NOW!', marco: 'TOW HIM!' };
+const BOSS_BEATEN = { santa: ['Santa: acquired', 'He is your regional manager now'], naqli: ['Fake returned', 'There is only one Bhai'], marco: ['Marco: towed', 'He parked himself in the wrong league'], sahur: ['Timber!', 'But he is not lying down...'] };
+const BOSS_ANGRY = { santa: 'NAUGHTY LIST!', naqli: 'FULL PRICE NOW!', marco: 'TOW HIM!', sahur: 'WAKE UP!!!' };
 const CUTS = { boots: 0, face: 1.7, slam: 3.2, hero: 5.2, end: 6.7 }; // start of each shot, in seconds
 const WALK_FROM = 43, WALK_TO = 35, LAND_AT = 29;
 const SHERU_LINES = ['How much for the beard?', 'Wrap him. I will take two.', 'Nice sack. Is it for sale?', 'Bhai does not do refunds.', 'Ho ho... how much?'];
@@ -1496,11 +1525,11 @@ function updateEntryFilm(dt) {
 }
 // Sheru hits the snow, the boss celebrates, and only then does the game end.
 const DEFEAT = { hit: 0, fall: 0.45, gloat: 1.15, end: 4.2 };
-const GLOATS = { naqli: ['Like I said. The original.', 'I will keep the suit.', 'Send me the invoice.'], marco: ['No permit. No mercy.', 'Marco has validated your ticket.', 'The tree is parked here now.'], santa: ['HO. HO. SOLD.', 'YOU ARE ON THE LIST NOW.', 'NO RETURNS. EVER.'] };
+const GLOATS = { naqli: ['Like I said. The original.', 'I will keep the suit.', 'Send me the invoice.'], marco: ['No permit. No mercy.', 'Marco has validated your ticket.', 'The tree is parked here now.'], sahur: ['Tung. Tung. Tung. Goodnight.', 'You slept through your alarm.', 'I told you to wake up.'], santa: ['HO. HO. SOLD.', 'YOU ARE ON THE LIST NOW.', 'NO RETURNS. EVER.'] };
 function startDefeat() {
   stopClip('entry', 0.4); stopClip('sravanan', 0.4);
   const e = wave.boss; startFilm('outbid', 'Outbid', BOSS_CARDS[e.type].name + ' owns the North Pole now'); cut.foe = e;
-  let dx = e.x - hero.x, dz = e.z - hero.z; const l = Math.hypot(dx, dz) || 1, gap = e.type === 'naqli' ? 5 : 7.5; dx /= l; dz /= l;
+  let dx = e.x - hero.x, dz = e.z - hero.z; const l = Math.hypot(dx, dz) || 1, gap = e.type === 'naqli' ? 5 : e.type === 'sahur' ? 9 : 7.5; dx /= l; dz /= l;
   if (Math.hypot(hero.x + dx * gap, hero.z + dz * gap) < CONFIG.ARENA.treeRadius + e.def.radius + 0.8) { const r = Math.hypot(hero.x, hero.z) || 1; dx = hero.x / r; dz = hero.z / r; }
   cut.dx = dx; cut.dz = dz; e.x = hero.x + dx * gap; e.z = hero.z + dz * gap; e.y = e.freeze = e.flash = e.bow = e.lag = e.run = 0; e.yaw = Math.atan2(-dx, -dz); e.state = 0;
 }
@@ -1513,7 +1542,7 @@ function updateDefeatFilm(dt) {
   heroRoot.rotation.x = -(down - bounce) * 1.5; // flat on his back
   if (k >= 1 && !cut.landed) { cut.landed = true; shake(0.8); sfx('thud', 0); burst(hero.x - cut.dx * 1.5, 0.2, hero.z - cut.dz * 1.5, 40, 0xffffff, 9, 0.3); burst(hero.x, 0.6, hero.z, 30, 0xffd23c, 9, 0.2); }
   const beat = (t - D.gloat) * 5; e.phase += dt * 3; e.hand = 1;
-  if (shot === 'gloat') { e.lunge = 0.7 + Math.sin(beat) * 0.3; if (e.type === 'marco') setMarco(Math.sin(beat * 0.5) > 0 ? 'flex' : 'raise'); e.y = Math.abs(Math.sin(beat * 0.6)) * 0.25; if (Math.random() < dt * 40) burst(e.x + rand(-4, 4), rand(5, 9), e.z + rand(-4, 4), 1, pick([0xff2438, 0xffc21a, 0x2a1a22]), 3, 0.22, 6); }
+  if (shot === 'gloat') { e.lunge = 0.7 + Math.sin(beat) * 0.3; if (e.type === 'marco') setMarco(Math.sin(beat * 0.5) > 0 ? 'flex' : 'raise'); if (e.type === 'sahur') setFigure(sahur, Math.sin(beat * 0.5) > 0 ? 'roar' : 'tilt'); e.y = Math.abs(Math.sin(beat * 0.6)) * 0.25; if (Math.random() < dt * 40) burst(e.x + rand(-4, 4), rand(5, 9), e.z + rand(-4, 4), 1, pick([0xff2438, 0xffc21a, 0x2a1a22]), 3, 0.22, 6); }
 }
 function updateGrowFilm(dt) {
   const t = cut.t, G = GROW, before = t - dt, shot = t < G.grow ? 'wake' : t < G.stomp ? 'grow' : 'stomp';
@@ -1540,6 +1569,7 @@ function giantStomp() {
 }
 function endCutscene(fight = true) {
   if (!cut.on) return;
+  if (cut.kind === 'finale' && fight) { cut.t = Math.max(cut.t, END.stand); return; } // skipping goes to the last picture
   if (!cut.boss) {
     const { kind, landed } = cut; cut.on = false; document.body.classList.remove('cut', 'film'); $('bossCard').hidden = true; $('caption').textContent = ''; $('bars').classList.remove('on');
     hero.y = hero.vy = 0; hero.yaw = Math.atan2(-cut.dx, -cut.dz); hero.hips = 0; clock.last = performance.now();
@@ -1554,7 +1584,8 @@ function endCutscene(fight = true) {
   cut.on = false; const e = cut.boss;
   if (cut.foe?.active) { cut.foe.active = false; aliveCount--; }
   cut.foe = null; setMarco('stand');
-  if (e.active) { e.x = Math.sin(cut.angle) * LAND_AT; e.z = Math.cos(cut.angle) * LAND_AT; e.y = e.vy = e.lunge = e.bow = e.lag = 0; e.timer = 2; }
+  const at = e.type === 'sahur' ? BIRTH_AT : LAND_AT; husk.on = e.ghost = false; fireLight.intensity = 0;
+  if (e.active) { e.x = Math.sin(cut.angle) * at; e.z = Math.cos(cut.angle) * at; e.y = e.vy = e.lunge = e.bow = e.lag = 0; e.timer = 2; }
   document.body.classList.remove('cut'); $('bars').classList.remove('on'); $('bossCard').hidden = true; $('caption').textContent = '';
   hero.yaw = Math.atan2(cut.dx, cut.dz); clock.last = performance.now();
   if (fight) startDuel();
@@ -1615,7 +1646,8 @@ function updateTicket(dt) {
 }
 function updateCutscene(dt) {
   if (cut.boss?.type === 'marco') { cut.t += dt; game.time += dt; updateTicket(dt); return; }
-  if (!cut.boss) { cut.t += dt; if (cut.kind === 'entry') updateEntryFilm(dt); else if (cut.kind === 'ally') updateAllyFilm(dt); else if (cut.kind === 'outbid') updateDefeatFilm(dt); else updateGrowFilm(dt); return; }
+  if (cut.boss?.type === 'sahur') { cut.t += dt; game.time += dt; updateBirth(dt); return; }
+  if (!cut.boss) { cut.t += dt; if (cut.kind === 'entry') updateEntryFilm(dt); else if (cut.kind === 'ally') updateAllyFilm(dt); else if (cut.kind === 'outbid') updateDefeatFilm(dt); else if (cut.kind === 'finale') updateFinale(dt); else updateGrowFilm(dt); return; }
   if (cut.boss.type === 'naqli') { cut.t += dt; game.time += dt; updateFaceoff(dt); return; }
   const e = cut.boss, before = Math.floor(e.phase / Math.PI); cut.t += dt; game.time += dt;
   const t = cut.t, shot = t < CUTS.face ? 'boots' : t < CUTS.slam ? 'face' : t < CUTS.hero ? 'slam' : 'hero';
@@ -1657,7 +1689,8 @@ function cutsceneCamera(rdt) {
     cam.pos.lerp(_v, 1 - Math.exp(-snap * rdt)); _v.set(ally.x, lookY, ally.z); cam.look.lerp(_v, 1 - Math.exp(-snap * rdt)); view(fov, roll);
   };
   const size = hero.scale;
-  if (cut.kind === 'marco') {
+  if (cut.kind === 'sahur') birthCamera(view); else if (cut.kind === 'finale') finaleCamera(view);
+  else if (cut.kind === 'marco') {
     const T = TICKET, M = CONFIG.MARCO.height;
     if (cut.shot === 'feet') { const k = t / T.elf; set(8.5 - k * 3, 1.9 - k * 0.8, 0.4 + k * 0.15, 0.8 + k * k * 1.6, 44, 0.05); }
     else if (cut.shot === 'elf') { const k = t - T.elf; cam.pos.set(e.x + inX * 1.6 + sideX * -9.5, 1.9, e.z + inZ * 1.6 + sideZ * -9.5); cam.look.set(e.x + inX * 1.7, 2.5 + Math.max(0, k - 1.15) * 5, e.z + inZ * 1.7); view(48, 0); }
@@ -1704,6 +1737,389 @@ function cutsceneCamera(rdt) {
   const k = game.trauma * game.trauma * 0.55, w = game.real * 38;
   camera.position.set(cam.pos.x + Math.sin(w) * k, Math.max(0.3, cam.pos.y + Math.sin(w * 1.31 + 2) * k), cam.pos.z + Math.sin(w * 0.87 + 4) * k);
   camera.lookAt(cam.look); camera.rotateZ(cut.roll);
+}
+
+/* ============================================================ THE FINALE CAST
+   Sahur and Tiger share one small skeleton system: named poses, springs between them, and two-bone arms and legs.
+   Positions are fractions of the figure's height, facing +Z. */
+const SAHUR_JOINTS = { // matches the bones in sahur.glb
+  hips: [null, 0, 0.446, 0], spine: ['hips', 0, 0.51, 0], chest: ['spine', 0, 0.585, 0], head: ['chest', 0, 0.655, 0],
+  armR: ['chest', -0.1088, 0.5636, -0.0005], foreR: ['armR', -0.1262, 0.447, -0.0154], handR: ['foreR', -0.1294, 0.3854, -0.0141], bat: ['handR', -0.1256, 0.3492, 0.0119], armL: ['chest', 0.1073, 0.5781, 0.0091], foreL: ['armL', 0.136, 0.4629, 0.0078], handL: ['foreL', 0.146, 0.4024, 0.0149],
+  thighR: ['hips', -0.0507, 0.4324, -0.0055], shinR: ['thighR', -0.0384, 0.262, 0.0002], footR: ['shinR', -0.0193, 0.0719, -0.022], thighL: ['hips', 0.0516, 0.4279, 0.0029], shinL: ['thighL', 0.0653, 0.2648, 0.0521], footL: ['shinL', 0.0819, 0.0734, 0.0426],
+};
+const TIGER_JOINTS = { // matches the bones in tiger.glb; the launcher (gun) is always built in code
+  hips: [null, 0, 0.53, -0.015], spine: ['hips', 0, 0.6, -0.01], chest: ['spine', 0, 0.69, -0.01], neck: ['chest', 0, 0.825, -0.012], head: ['neck', 0, 0.865, 0],
+  armR: ['chest', -0.104, 0.787, -0.03], foreR: ['armR', -0.142, 0.63, -0.032], handR: ['foreR', -0.157, 0.49, 0.02], armL: ['chest', 0.104, 0.787, -0.026], foreL: ['armL', 0.143, 0.63, -0.018], handL: ['foreL', 0.15, 0.49, 0.038],
+  thighR: ['hips', -0.057, 0.5, -0.012], shinR: ['thighR', -0.08, 0.285, -0.022], footR: ['shinR', -0.108, 0.05, -0.035], thighL: ['hips', 0.057, 0.5, -0.012], shinL: ['thighL', 0.072, 0.285, -0.02], footL: ['shinL', 0.088, 0.05, -0.033],
+  gun: [null, 0, 0, 0],
+};
+const SAHUR_POSES = { // bat: which way it points
+  stand:  { hips: [0, -0.012, 0], hipR: [0, 0, 0], spine: [0.03, 0, 0], chest: [0.02, 0, 0], head: [0, 0, 0], wr: [-0.2, 0.43, 0.07], wl: [0.2, 0.42, 0.05], pr: [-1, 0, -0.6], pl: [1, 0, -0.6], fr: [-0.05, 0.072, -0.02], fl: [0.06, 0.072, 0.02], bat: [-0.1, 0.25, 0.96] },
+  raise:  { hips: [0, 0.01, -0.02], spine: [-0.12, 0, 0], chest: [-0.22, 0.12, 0], head: [0.2, 0, 0], wr: [-0.13, 0.74, 0.01], wl: [0.19, 0.68, 0.08], pr: [-1, 0, 0.2], bat: [0.1, 0.55, -0.83] },
+  slam:   { hips: [0, -0.08, 0.03], hipR: [0.15, 0, 0], spine: [0.32, 0, 0], chest: [0.35, -0.1, 0], head: [-0.35, 0, 0], wr: [-0.06, 0.41, 0.2], wl: [0.12, 0.42, 0.19], fr: [-0.09, 0.072, -0.1], fl: [0.1, 0.072, 0.07], bat: [0.05, -0.5, 0.86] },
+  stuck:  { hips: [0, -0.09, -0.02], hipR: [0.2, 0, 0], spine: [0.25, 0, 0], chest: [0.2, 0, 0], head: [0.15, 0, 0.25], wr: [-0.05, 0.36, 0.21], wl: [0.03, 0.37, 0.21], fr: [-0.1, 0.072, 0.02], fl: [0.11, 0.072, -0.03], bat: [0, -0.62, 0.78] },
+  crouch: { hips: [0, -0.1, -0.03], hipR: [0.3, 0, 0], spine: [0.3, -0.2, 0], chest: [0.2, -0.45, 0], head: [-0.4, 0.55, 0], wr: [-0.25, 0.5, -0.08], wl: [0.12, 0.42, 0.18], fr: [-0.07, 0.072, -0.15], fl: [0.08, 0.072, 0.07], bat: [-0.4, 0.45, -0.8] },
+  sprint: { hips: [0, -0.04, 0.02], hipR: [0.2, 0, 0], spine: [0.22, 0, 0], chest: [0.15, -0.2, 0], head: [-0.4, 0.15, 0], wr: [-0.26, 0.53, -0.06], wl: [0.24, 0.52, -0.04], bat: [-0.35, 0.2, -0.92] },
+  windup: { spine: [0, -0.35, 0], chest: [-0.05, -0.65, 0], head: [0, 0.85, 0], wr: [-0.24, 0.62, -0.07], wl: [0.1, 0.52, 0.18], bat: [-0.6, 0.45, -0.66] },
+  throw:  { hips: [0, -0.03, 0.03], spine: [0.15, 0.3, 0], chest: [0.12, 0.5, 0], head: [-0.1, -0.6, 0], wr: [0.0, 0.58, 0.2], wl: [0.24, 0.46, -0.05], fr: [-0.08, 0.072, -0.08], fl: [0.08, 0.072, 0.08], bat: [0.5, 0, 0.86] },
+  await:  { chest: [-0.05, 0.2, 0], head: [0, -0.1, 0.1], wr: [-0.13, 0.62, 0.17], wl: [0.2, 0.45, 0.06], bat: [0, 0.3, 0.95] },
+  poke:   { hips: [0, -0.08, 0], spine: [0.1, 0, 0], head: [0.3, 0, 0], wr: [-0.07, 0.72, 0.09], wl: [0.12, 0.5, 0.12], pr: [-1, 0, 0.3], bat: [0, 1, 0.08] },
+  burst:  { hips: [0, 0.02, 0], spine: [-0.12, 0, 0], chest: [-0.28, 0, 0], head: [-0.2, 0, 0], wr: [-0.25, 0.7, 0], wl: [0.26, 0.69, 0], pr: [-1, -0.4, 0], pl: [1, -0.4, 0], fr: [-0.11, 0.13, -0.08], fl: [0.12, 0.15, 0.03], bat: [-0.45, 0.88, 0.1] },
+  roar:   { hips: [0, -0.02, 0], spine: [-0.12, 0, 0], chest: [-0.28, 0, 0], head: [-0.2, 0, 0], wr: [-0.25, 0.7, 0], wl: [0.26, 0.69, 0], pr: [-1, -0.4, 0], pl: [1, -0.4, 0], fr: [-0.11, 0.072, -0.05], fl: [0.12, 0.072, 0.03], bat: [-0.45, 0.88, 0.1] },
+  tilt:   { hips: [0, -0.015, 0], chest: [0.05, 0, 0.05], head: [0.12, 0, 0.55], wr: [-0.17, 0.42, 0.08], wl: [0.17, 0.41, 0.03], bat: [0, -0.7, 0.7] },
+  kneel:  { hips: [0, -0.2, -0.02], hipR: [0.15, 0, 0], spine: [0.25, 0, 0], chest: [0.25, 0, 0.08], head: [0.35, 0, 0.12], wr: [-0.12, 0.38, 0.17], wl: [0.16, 0.24, 0.16], fr: [-0.07, 0.072, -0.19], fl: [0.08, 0.072, 0.11], bat: [0, -0.86, 0.5] },
+  flail:  { spine: [-0.25, 0, 0], chest: [-0.3, 0, 0], head: [-0.4, 0, 0.3], wr: [-0.24, 0.66, 0.1], wl: [0.25, 0.66, 0.1], fr: [-0.13, 0.2, 0.15], fl: [0.14, 0.16, 0.18], bat: [-0.8, 0.5, 0.3] },
+};
+const TIGER_POSES = { // gun: where the launcher is, dir: where it points
+  stand:   { hips: [0, 0, 0], hipR: [0, 0, 0], spine: [0, 0, 0], chest: [-0.03, 0, 0], head: [0, 0, 0], wr: [-0.11, 0.77, 0.075], wl: [0.165, 0.485, 0.04], pr: [-0.45, -1, -0.1], pl: [1, 0, -0.7], fr: [-0.07, 0.05, -0.02], fl: [0.07, 0.05, 0.02], gun: [-0.1, 0.875, -0.03], dir: [0.05, 0.3, 0.95] },
+  glasses: { chest: [-0.05, 0, 0], head: [0.12, 0, 0], wl: [0.115, 0.875, 0.115], pl: [1, -1, -0.2] },
+  aim:     { hips: [0, -0.03, 0.01], hipR: [0, -0.25, 0], spine: [0.04, -0.1, 0], chest: [0.04, -0.15, 0], head: [0.03, 0.4, -0.08], wr: [-0.105, 0.745, 0.145], pr: [-0.5, -1, 0], wl: [-0.035, 0.785, 0.215], pl: [0.5, -1, 0], fr: [-0.1, 0.05, -0.13], fl: [0.07, 0.05, 0.12], gun: [-0.1, 0.875, 0.05], dir: [0, 0.06, 1] },
+  recoil:  { hips: [0, -0.04, -0.04], hipR: [0, -0.25, 0], spine: [-0.12, -0.1, 0], chest: [-0.15, -0.15, 0], head: [0.05, 0.4, 0], wr: [-0.105, 0.77, 0.06], pr: [-0.5, -1, 0], wl: [-0.035, 0.86, 0.13], pl: [0.5, -1, 0], fr: [-0.1, 0.05, -0.16], fl: [0.07, 0.05, 0.12], gun: [-0.1, 0.9, -0.04], dir: [0, 0.35, 0.94] },
+  proud:   { chest: [-0.07, 0, 0], head: [-0.04, 0.12, 0], wr: [-0.2, 0.58, 0.075], pr: [-1, -0.6, -0.4], wl: [0.125, 0.52, 0.05], pl: [1, 0, -0.5], fr: [-0.075, 0.05, 0.01], fl: [0.085, 0.05, 0.02], gun: [-0.2, 0.52, 0.12], dir: [0, 1, -0.05] },
+};
+const FIGURE_SPRING = { hips: [170, 0.75], hipR: [140, 0.85], spine: [120, 0.75], chest: [110, 0.7], head: [90, 0.55], wr: [160, 0.65], wl: [130, 0.65], pr: [60, 1], pl: [60, 1], fr: [240, 0.95], fl: [240, 0.95], bat: [150, 0.55], gun: [150, 0.8], dir: [130, 0.7] };
+function makeFigure(joints, height, poses, held) {
+  const f = { root: new THREE.Group(), body: new THREE.Group(), height, poses, held: held && new THREE.Vector3(...held).normalize(), rig: { joints, rest: {}, bones: {}, q: {}, p: {} }, cur: {}, vel: {}, gait: {}, skin: null, pose: 'stand', force: 1, on: false, film: false, x: 0, y: 0, z: 0, yaw: 0, tilt: 0, run: 0, phase: 0, flash: 0, frozen: false };
+  for (const k in joints) { f.rig.rest[k] = new THREE.Vector3(...joints[k].slice(1)); f.rig.q[k] = new THREE.Quaternion(); f.rig.p[k] = new THREE.Vector3(); }
+  for (const k in poses.stand) { f.cur[k] = [...poses.stand[k]]; f.vel[k] = [0, 0, 0]; f.gait[k] = [0, 0, 0]; }
+  f.body.scale.setScalar(height); f.root.add(f.body); f.root.visible = false; f.root.rotation.order = 'YXZ'; scene.add(f.root);
+  return f;
+}
+function installFigure(f, object, find) { f.body.clear(); f.body.add(object); for (const k in f.rig.joints) f.rig.bones[k] = find(k); }
+const setFigure = (f, pose, force = 1) => { f.pose = pose; f.force = force; };
+function snapFigure(f, pose) { setFigure(f, pose); for (const k in f.poses.stand) { const to = f.poses[pose][k] || f.poses.stand[k]; for (let i = 0; i < 3; i++) { f.cur[k][i] = to[i]; f.vel[k][i] = 0; } } }
+function animateFigure(f, dt) {
+  f.root.visible = f.on; if (!f.on || dt <= 0) return;
+  const base = f.poses[f.pose], B = f.poses.stand, h = f.frozen ? dt * 0.05 : dt; let pose = base;
+  if (f.run > 0.05) { // legs swing under whatever the arms are doing
+    const L = f.gait, run = f.run, s = Math.sin(f.phase), c = Math.cos(f.phase), get = k => base[k] || B[k], sway = f.pose === 'sprint' || f === tiger ? 0 : 0.05;
+    for (const [k, sign] of [['fr', 1], ['fl', -1]]) { L[k][0] = B[k][0]; L[k][1] = B[k][1] + Math.max(0, c * sign) * 0.09 * run; L[k][2] = s * sign * 0.14 * run; }
+    L.hips[0] = c * 0.015 * run; L.hips[1] = get('hips')[1] - Math.abs(s) * 0.022 * run; L.hips[2] = get('hips')[2]; L.hipR[0] = get('hipR')[0]; L.hipR[1] = get('hipR')[1] - s * 0.14 * run; L.hipR[2] = c * 0.05 * run;
+    const wl = get('wl'), wr = get('wr'); L.wl[0] = wl[0]; L.wl[1] = wl[1]; L.wl[2] = wl[2] + s * 0.07 * run; L.wr[0] = wr[0]; L.wr[1] = wr[1]; L.wr[2] = wr[2] - s * sway * run;
+    pose = { ...base, fr: L.fr, fl: L.fl, hips: L.hips, hipR: L.hipR, wl: L.wl, wr: L.wr };
+  }
+  springPose(f, pose, B, FIGURE_SPRING, h, f.force); poseFigure(f);
+  if (f.skin) { f.skin.emissiveIntensity = 0.34 + f.flash * 0.9; f.skin.color.setRGB(f.frozen ? 0.4 : 1, f.frozen ? 0.9 : 1, f.frozen ? 1.8 : 1); }
+}
+function poseFigure(f) {
+  rig = f.rig; const c = f.cur, P = rig.p, R = rig.rest, breathe = Math.sin(game.real * 1.9) * 0.012, mid = f.height * 0.45;
+  f.root.rotation.set(f.tilt, f.yaw, 0); _v.set(0, mid, 0).applyEuler(f.root.rotation); f.root.position.set(f.x - _v.x, f.y + mid - _v.y, f.z - _v.z); // tumbles around his middle
+  P.hips.copy(R.hips); P.hips.x += c.hips[0]; P.hips.y += c.hips[1]; P.hips.z += c.hips[2]; rig.bones.hips.position.copy(P.hips); setJoint('hips', euler(_q, c.hipR));
+  const half = rig.joints.neck ? 0.5 : 1;
+  for (const k of ['spine', 'chest', 'neck', 'head']) { if (!rig.joints[k]) continue; const r = k === 'neck' ? c.head : c[k], n = k === 'neck' || k === 'head' ? half : 1; placeJoint(k); euler(_q, [r[0] * n - (k === 'chest' ? breathe : 0), r[1] * n, r[2] * n]).premultiply(rig.q[rig.joints[k][0]]); setJoint(k, _q); }
+  solveLimb('armR', 'foreR', 'handR', c.wr, c.pr); solveLimb('armL', 'foreL', 'handL', c.wl, c.pl); setJoint('handL', _q.copy(rig.q.foreL));
+  if (f.held) { _d.fromArray(c.bat).normalize(); _n.copy(f.held).applyQuaternion(rig.q.foreR); _q.setFromUnitVectors(_n, _d).multiply(rig.q.foreR); } else _q.copy(rig.q.foreR);
+  setJoint('handR', _q);
+  if (rig.bones.gun) { rig.bones.gun.position.fromArray(c.gun); _d.fromArray(c.dir).normalize(); setJoint('gun', _q.setFromUnitVectors(_n.set(0, 0, 1), _d)); }
+  solveLimb('thighR', 'shinR', 'footR', c.fr, [-0.25, 0, 1]); solveLimb('thighL', 'shinL', 'footL', c.fl, [0.25, 0, 1]);
+  for (const [k, y] of [['footR', c.fr[1]], ['footL', c.fl[1]]]) setJoint(k, euler(_q, [clamp((y - R[k].y) * 4, 0, 0.7), 0, 0]));
+}
+const sahur = makeFigure(SAHUR_JOINTS, CONFIG.SAHUR.height, SAHUR_POSES, [-0.017, 0.189, 0.982]), tiger = makeFigure(TIGER_JOINTS, CONFIG.TIGER.height, TIGER_POSES);
+function buildSahurStandIn() {
+  const R = sahur.rig.rest, { nodes, root, put } = jointTree(SAHUR_JOINTS, R), wood = 0x8a4a2a, pale = 0xc98a5a, eye = (x, c, r, z) => prim(BALL, c, x, 0.84, z, 0, 0, 0, r, r, 0.012);
+  put('hips', [prim(CYL, wood, 0, 0.45, 0, 0, 0, 0, 0.09, 0.1, 0.09)]); put('spine', [prim(CYL, wood, 0, 0.54, 0, 0, 0, 0, 0.092, 0.1, 0.092)]);
+  put('chest', [prim(CYL, wood, 0, 0.62, 0, 0, 0, 0, 0.096, 0.1, 0.096)]);
+  put('head', [prim(CYL, wood, 0, 0.82, 0, 0, 0, 0, 0.105, 0.35, 0.105), prim(CYL, pale, 0, 0.997, 0, 0, 0, 0, 0.098, 0.008, 0.098), eye(-0.045, 0xffffff, 0.034, 0.098), eye(0.045, 0xffffff, 0.034, 0.098), eye(-0.045, 0x111111, 0.014, 0.112), eye(0.045, 0x111111, 0.014, 0.112), prim(BALL, pale, 0, 0.78, 0.115, 0, 0, 0, 0.02, 0.04, 0.03), prim(BOX, 0x3a1510, 0, 0.71, 0.105, 0, 0, 0, 0.09, 0.012, 0.012)]);
+  for (const s of ['R', 'L']) { put('arm' + s, [limb(R['arm' + s], R['fore' + s], 0.018, wood)]); put('fore' + s, [limb(R['fore' + s], R['hand' + s], 0.016, wood)]); put('hand' + s, [prim(BALL, pale, R['hand' + s].x, R['hand' + s].y - 0.02, R['hand' + s].z, 0, 0, 0, 0.022, 0.032, 0.022)]); put('thigh' + s, [limb(R['thigh' + s], R['shin' + s], 0.024, wood)]); put('shin' + s, [limb(R['shin' + s], R['foot' + s], 0.021, wood)]); put('foot' + s, [prim(BALL, pale, R['foot' + s].x, 0.03, R['foot' + s].z + 0.05, 0, 0, 0, 0.045, 0.03, 0.09)]); }
+  const tip = R.bat.clone().addScaledVector(sahur.held, 0.38); put('bat', [limb(R.bat.clone().addScaledVector(sahur.held, -0.05), tip, 0.014, pale), limb(R.bat.clone().addScaledVector(sahur.held, 0.16), tip, 0.024, pale)]);
+  installFigure(sahur, root, k => nodes[k]);
+}
+// Tiger's launcher, plus a simple Tiger made of smooth shapes in case tiger.glb is missing.
+let warhead = null;
+function buildTiger() {
+  const R = tiger.rig.rest, { nodes, root, put } = jointTree(TIGER_JOINTS, R), smooth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, emissive: 0x332a24 }), metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.35, emissive: 0x15171a });
+  const ORB = new THREE.SphereGeometry(1, 26, 18), PIPE = new THREE.CylinderGeometry(1, 1, 1, 22), HORN = new THREE.CylinderGeometry(0.72, 1, 1, 22, 1, true);
+  const orb = (color, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) => prim(ORB, color, x, y, z, rx, ry, rz, sx, sy, sz);
+  const rod = (a, b, ra, rb, color) => { const d = b.clone().sub(a), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()), 'YXZ'); return [prim(new THREE.CylinderGeometry(rb, ra, 1, 20), color, (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, e.x, e.y, e.z, 1, d.length(), 1), orb(color, a.x, a.y, a.z, ra, ra, ra), orb(color, b.x, b.y, b.z, rb, rb, rb)]; };
+  // One continuous shirt, cut into three pieces that overlap where the spine bends.
+  const SHIRT = [[0.505, 0.086], [0.53, 0.093], [0.57, 0.092], [0.62, 0.09], [0.67, 0.095], [0.72, 0.104], [0.76, 0.108], [0.79, 0.103], [0.812, 0.084], [0.826, 0.056], [0.832, 0.03]];
+  const shirt = (from, to) => { const pts = SHIRT.filter(([y]) => y >= from && y <= to).map(([y, r]) => new THREE.Vector2(r, y)); return prim(new THREE.LatheGeometry(new THREE.SplineCurve(pts).getPoints(18), 32), white, 0, 0, 0, 0, 0, 0, 1, 1, 0.7); };
+  const white = 0xf4f1e8, fold = 0xd9d4c6, pants = 0x8a6238, skin = 0x9c6a48, silver = 0x2c2624, beard = 0x57504c, black = 0x0b0b0f, olive = 0x4c5a35, brass = 0xc9a24a;
+  const button = y => orb(0x8c877c, 0, y, y > 0.7 ? 0.0755 : 0.066, 0.0035, 0.0035, 0.002);
+  put('hips', [orb(pants, 0, 0.51, 0, 0.082, 0.05, 0.058), shirt(0.5, 0.63)], smooth); put('spine', [shirt(0.565, 0.73), button(0.62), button(0.665)], smooth);
+  put('chest', [shirt(0.66, 0.84), button(0.72), button(0.755), orb(white, -0.088, 0.783, -0.003, 0.043, 0.034, 0.043), orb(white, 0.088, 0.783, -0.003, 0.043, 0.034, 0.043), orb(skin, 0, 0.808, 0.036, 0.021, 0.03, 0.02),
+    orb(white, -0.028, 0.826, 0.032, 0.03, 0.009, 0.015, 0.5, 0.5, -0.5), orb(white, 0.028, 0.826, 0.032, 0.03, 0.009, 0.015, 0.5, -0.5, 0.5), orb(white, 0, 0.832, -0.018, 0.042, 0.014, 0.026), prim(BOX, fold, 0.05, 0.745, 0.066, 0, 0.42, 0, 0.034, 0.003, 0.004)], smooth);
+  put('neck', rod(R.neck, R.head, 0.03, 0.03, skin), smooth);
+  put('head', [orb(skin, 0, 0.928, 0.006, 0.05, 0.062, 0.057), orb(skin, 0, 0.945, 0.038, 0.042, 0.03, 0.026), orb(beard, 0, 0.892, 0.022, 0.046, 0.041, 0.045), orb(beard, 0, 0.872, 0.038, 0.028, 0.022, 0.028), orb(beard, -0.046, 0.912, 0.012, 0.009, 0.028, 0.02), orb(beard, 0.046, 0.912, 0.012, 0.009, 0.028, 0.02),
+    orb(0x7c4a3a, 0, 0.8965, 0.0645, 0.013, 0.004, 0.006), orb(silver, -0.015, 0.9065, 0.0655, 0.019, 0.0075, 0.009, 0, -0.35, 0.28), orb(silver, 0.015, 0.9065, 0.0655, 0.019, 0.0075, 0.009, 0, 0.35, -0.28),
+    orb(skin, 0, 0.926, 0.067, 0.0095, 0.018, 0.013, -0.25), orb(skin, 0, 0.918, 0.071, 0.0125, 0.0085, 0.009), orb(skin, -0.051, 0.926, 0, 0.008, 0.016, 0.011), orb(skin, 0.051, 0.926, 0, 0.008, 0.016, 0.011),
+    orb(silver, 0, 0.958, -0.014, 0.0545, 0.047, 0.058), orb(silver, 0, 0.93, -0.03, 0.05, 0.05, 0.04), ...[-0.032, -0.016, 0, 0.016, 0.032].map((x, i) => orb(i % 2 ? 0x3a3230 : silver, x, 0.984 - Math.abs(x) * 0.35, 0.016, 0.0125, 0.013, 0.046, -0.38, x * 6, 0)),
+    orb(black, -0.021, 0.94, 0.059, 0.0195, 0.0145, 0.008, 0, -0.22), orb(black, 0.021, 0.94, 0.059, 0.0195, 0.0145, 0.008, 0, 0.22), prim(BOX, black, 0, 0.944, 0.066, 0, 0, 0, 0.012, 0.004, 0.004), prim(BOX, black, -0.047, 0.944, 0.028, 0, 0.12, 0, 0.004, 0.005, 0.062), prim(BOX, black, 0.047, 0.944, 0.028, 0, -0.12, 0, 0.004, 0.005, 0.062),
+    prim(BOX, silver, -0.021, 0.959, 0.057, 0, -0.2, 0.1, 0.026, 0.005, 0.006), prim(BOX, silver, 0.021, 0.959, 0.057, 0, 0.2, -0.1, 0.026, 0.005, 0.006)], smooth);
+  for (const s of ['R', 'L']) {
+    const a = R['arm' + s], b = R['fore' + s], h = R['hand' + s], side = s === 'R' ? -1 : 1, cuff = b.clone().lerp(h, 0.12), wrist = b.clone().lerp(h, 0.9);
+    put('arm' + s, rod(a, b, 0.037, 0.03, white), smooth); put('fore' + s, [...rod(b, cuff, 0.0305, 0.0305, white), ...rod(cuff, h, 0.024, 0.018, skin), ...(s === 'L' ? rod(wrist.clone().lerp(b, 0.03), wrist, 0.0215, 0.0215, brass) : [])], smooth);
+    put('hand' + s, [orb(skin, h.x, h.y - 0.022, h.z + 0.003, 0.014, 0.028, 0.022), orb(skin, h.x - side * 0.006, h.y - 0.045, h.z + 0.008, 0.013, 0.02, 0.02), orb(skin, h.x - side * 0.008, h.y - 0.02, h.z + 0.022, 0.008, 0.018, 0.008, 0.4)], smooth);
+    put('thigh' + s, rod(R['thigh' + s], R['shin' + s], 0.05, 0.038, pants), smooth); put('shin' + s, rod(R['shin' + s], R['foot' + s], 0.038, 0.032, pants), smooth);
+    put('foot' + s, [orb(0x17120f, R['foot' + s].x, 0.022, 0.022, 0.029, 0.022, 0.066), prim(BOX, 0x0c0908, R['foot' + s].x, 0.005, 0.02, 0, 0, 0, 0.05, 0.01, 0.125)], smooth);
+  }
+  put('gun', [prim(PIPE, olive, 0, 0, 0.02, Math.PI / 2, 0, 0, 0.027, 0.4, 0.027), prim(HORN, olive, 0, 0, -0.205, Math.PI / 2, 0, 0, 0.045, 0.08, 0.045), prim(PIPE, 0x2b3322, 0, 0, 0.2, Math.PI / 2, 0, 0, 0.032, 0.03, 0.032), prim(PIPE, 0x2b3322, 0, 0, -0.06, Math.PI / 2, 0, 0, 0.031, 0.05, 0.031), prim(BOX, 0x1c1c20, 0, -0.06, 0.12, 0.2, 0, 0, 0.016, 0.08, 0.022), prim(BOX, 0x1c1c20, 0, -0.055, 0.2, 0.1, 0, 0, 0.016, 0.07, 0.02), prim(BOX, 0x1c1c20, 0.026, 0.04, 0.1, 0, 0, 0, 0.012, 0.03, 0.07), prim(PIPE, 0xd9263a, 0, 0, 0.17, Math.PI / 2, 0, 0, 0.0285, 0.012, 0.0285)], metal);
+  warhead = put('gun', [prim(new THREE.ConeGeometry(1, 1, 20), 0xd9263a, 0, 0, 0.262, Math.PI / 2, 0, 0, 0.03, 0.09, 0.03)], metal);
+  installFigure(tiger, root, k => nodes[k]);
+}
+const rocket = new THREE.Mesh(mergeGeometries([prim(CYL, 0x4c5a35, 0, 0, 0, Math.PI / 2, 0, 0, 0.16, 0.9, 0.16), prim(CONE, 0xd9263a, 0, 0, 0.65, Math.PI / 2, 0, 0, 0.2, 0.5, 0.2), prim(BOX, 0xffc93c, 0, 0, -0.42, 0, 0, 0, 0.8, 0.05, 0.3), prim(BOX, 0xffc93c, 0, 0, -0.42, 0, 0, 0, 0.05, 0.8, 0.3)]), lowPoly);
+const batMesh = new THREE.Mesh(mergeGeometries([prim(new THREE.CylinderGeometry(0.2, 0.09, 3.1, 10), 0x9a5a34, 0, 0, 0), prim(BALL, 0x9a5a34, 0, 1.55, 0, 0, 0, 0, 0.2, 0.14, 0.2), prim(BALL, 0x6b3a20, 0, -1.55, 0, 0, 0, 0, 0.14, 0.1, 0.14)]), lowPoly);
+const deed = new THREE.Group(), fireLight = new THREE.PointLight(0xff7a2a, 0, 40, 1.6); // deed: the SOLD sign
+for (const o of [rocket, batMesh, deed]) { o.visible = false; o.frustumCulled = false; o.castShadow = true; scene.add(o); }
+scene.add(fireLight);
+function buildDeed() {
+  const board = canvasTexture(1024, 640, (g, w, h) => {
+    g.fillStyle = '#fff8ec'; g.fillRect(0, 0, w, h); g.strokeStyle = '#d9263a'; g.lineWidth = 34; g.strokeRect(17, 17, w - 34, h - 34); g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#140f2e'; g.font = '92px Bungee, "Arial Black", Impact, sans-serif'; g.fillText('NORTH POLE', w / 2, 130, 900); g.fillStyle = '#d9263a'; g.font = '250px Bungee, "Arial Black", Impact, sans-serif'; g.fillText('SOLD', w / 2, 325, 900); g.fillStyle = '#140f2e'; g.font = '62px Bungee, "Arial Black", Impact, sans-serif'; g.fillText('OWNER: SHERU BHAI', w / 2, 520, 900);
+  });
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2), new THREE.MeshBasicMaterial({ map: board })); face.position.set(0, 2.5, 0.09);
+  deed.add(face, new THREE.Mesh(mergeGeometries([prim(BOX, 0x6b4226, 0, 1.3, -0.02, 0, 0, 0, 0.22, 2.8, 0.16), prim(BOX, 0x8a5a36, 0, 2.5, 0, 0, 0, 0, 3.4, 2.2, 0.14)]), lowPoly));
+}
+
+/* ---- Sahur: the fight. Hopping slams, a bat that comes back, a drum solo and a sprint ---- */
+const batFly = { on: false, t: 0, x: 0, z: 0, fx: 0, fz: 0, dx: 0, dz: 1, spin: 0 }, BAT_OUT = 0.72;
+function holdBat(yes) { sahur.rig.bones.bat.scale.setScalar(yes ? 1 : 0.001); if (yes) { batFly.on = false; batMesh.visible = false; } }
+function throwBat(e) {
+  const dx = hero.x + hero.vx * 0.4 - e.x, dz = hero.z + hero.vz * 0.4 - e.z, l = Math.hypot(dx, dz) || 1; holdBat(false);
+  Object.assign(batFly, { on: true, t: 0, x: e.x, z: e.z, dx: dx / l, dz: dz / l, spin: 0, reach: clamp(l + 7, 13, 24) }); sfx('dash', 0); popup(e.x, 9, e.z, 'TUNG!', '#ffb052', 40);
+}
+function updateBat(e, dt) { // out and back again. True once he has caught it
+  const b = batFly; b.t += dt; b.spin += dt * 24;
+  if (b.t < BAT_OUT) { const k = 1 - (1 - b.t / BAT_OUT) ** 2; b.x = e.x + b.dx * b.reach * k; b.z = e.z + b.dz * b.reach * k; }
+  else { const dx = e.x - b.x, dz = e.z - b.z, l = Math.hypot(dx, dz) || 1; if (l < 1.6) { holdBat(true); sfx('knock', 0); return true; } const v = Math.min(l, 30 * dt); b.x += dx / l * v; b.z += dz / l * v; }
+  batMesh.visible = true; batMesh.position.set(b.x, 1.5, b.z); batMesh.rotation.set(Math.PI / 2, 0, b.spin); if (Math.random() < dt * 40) burst(b.x, 1.5, b.z, 1, 0xffb052, 2, 0.22, 3);
+  const dx = hero.x - b.x, dz = hero.z - b.z, l = Math.hypot(dx, dz) || 1; if (l < 2.1 && hero.y < 3) hurtHero(e.def.batDmg, dx / l, dz / l, 20);
+  return false;
+}
+function startHop(e, hurry) { // every hop lands where Sheru is heading
+  let x = hero.x + hero.vx * 0.35, z = hero.z + hero.vz * 0.35; const l = Math.hypot(x - e.x, z - e.z) || 1, far = Math.min(1, 13 / l); x = e.x + (x - e.x) * far; z = e.z + (z - e.z) * far;
+  const r = Math.hypot(x, z) || 1, k = clamp(r, CONFIG.ARENA.treeRadius + 2.6, CONFIG.ARENA.radius - 1) / r; x *= k; z *= k;
+  e.state = 1; e.stateAt = e.second = 0.68 / hurry; e.fromX = e.x; e.fromZ = e.z; e.toX = x; e.toZ = z; e.yaw = Math.atan2(x - e.x, z - e.z); addZone(x, z, e.def.slam, e.stateAt, e.def.dmg); sfx('throw', 0);
+}
+// 0 stalk, 1 hopping slams, 2 sprinting, 3 recover, 4 sprint wind-up, 5 drum solo, 6 bat throw
+function steerSahur(e, dt, look, hurry, angry, face, steer) {
+  const d = e.def, go = (state, time) => { e.state = state; e.stateAt = time; }; e.stateAt -= dt;
+  if (e.state === 0) {
+    face(6); setFigure(sahur, 'stand'); steer(look.x, look.z, look.d > 5 ? d.speed * hurry : 0); e.thrown = 0;
+    if (e.timer <= 0) {
+      e.timer = d.special / hurry; const move = ['hop', 'bat', 'drum', 'sprint'][e.combo++ % 4];
+      if (move === 'hop') { e.hand = angry ? 5 : 3; startHop(e, hurry); } else if (move === 'bat') go(6, 0.55 / hurry); else if (move === 'drum') { go(5, 0.7 / hurry); popup(e.x, 9.4, e.z, 'DRUM SOLO', '#ffb052', 38); } else { go(4, 0.75 / hurry); sfx('rise', 0); }
+    } else if (look.d < 7.5 && e.attack <= 0) { e.hand = 1; startHop(e, hurry); }
+  } else if (e.state === 1) {
+    const t = clamp(1 - e.stateAt / e.second, 0, 1); e.dx = e.dz = 0; e.x = e.fromX + (e.toX - e.fromX) * t; e.z = e.fromZ + (e.toZ - e.fromZ) * t; e.y = Math.sin(t * Math.PI) * 3; e.vy = 0; setFigure(sahur, t < 0.72 ? 'raise' : 'slam', t < 0.72 ? 1.8 : 6);
+    if (t >= 1) { e.y = 0; const last = ++e.thrown >= e.hand; popup(e.x, 9, e.z, last ? 'SAHUR!' : 'TUNG!', last ? '#ff2438' : '#ffb052', last ? 52 : 40); sfx('knock', 0); if (last) { addQuake(e.x, e.z, d.quakeDmg); go(3, 0.95 / hurry); } else startHop(e, hurry); }
+  } else if (e.state === 4) {
+    e.dx = e.dz = 0; setFigure(sahur, 'crouch', 1.4); if (e.stateAt > 0.22) { face(14); e.toX = Math.sin(e.yaw); e.toZ = Math.cos(e.yaw); }
+    laneMesh.visible = true; laneMesh.position.set(e.x, 0.1, e.z); laneMesh.rotation.y = Math.atan2(e.toX, e.toZ); laneMesh.scale.set(3.8, 1, 24); laneMesh.material.opacity = 0.25 + 0.25 * Math.abs(Math.sin(e.stateAt * 16));
+    if (e.stateAt <= 0) { laneMesh.visible = false; go(2, 0.72); sfx('dash', 0); }
+  } else if (e.state === 2) {
+    setFigure(sahur, 'sprint', 1.6); e.dx = e.toX * d.charge; e.dz = e.toZ * d.charge; e.yaw = Math.atan2(e.toX, e.toZ); burst(e.x, 0.3, e.z, 1, 0xffffff, 4, 0.28); const r = Math.hypot(e.x, e.z), out = e.x * e.toX + e.z * e.toZ;
+    if (e.stateAt <= 0 || (r > CONFIG.ARENA.radius && out > 0)) { if (++e.thrown < (angry ? 4 : 2)) go(4, 0.5 / hurry); else go(3, 0.9 / hurry); }
+  } else if (e.state === 5) { // one ring per beat: dash through each of them
+    e.dx = e.dz = 0; face(3); setFigure(sahur, e.stateAt > 0.12 ? 'raise' : 'slam', e.stateAt > 0.12 ? 1.8 : 7);
+    if (e.stateAt <= 0) { addQuake(e.x, e.z, d.quakeDmg); shake(0.45); sfx('boom', 0); sfx('knock', 0); popup(e.x, 9, e.z, 'TUNG!', '#ffb052', 40); burst(e.x, 0.3, e.z, 26, 0xffffff, 10, 0.28); if (++e.thrown >= (angry ? 5 : 3)) go(3, 1.5); else go(5, 1.05 / hurry); } // the bat gets stuck: hit him now
+  } else if (e.state === 6) {
+    e.dx = e.dz = 0;
+    if (!batFly.on) { face(12); setFigure(sahur, 'windup', 1.6); if (e.stateAt <= 0) throwBat(e); } else { setFigure(sahur, batFly.t < 0.25 ? 'throw' : 'await', 2.4); if (updateBat(e, dt)) { if (++e.thrown < (angry ? 3 : 2)) go(6, 0.4 / hurry); else go(3, 0.5 / hurry); } }
+  } else { e.dx = e.dz = 0; setFigure(sahur, 'stuck', 0.9); if (e.stateAt <= 0) { go(0, 0); e.attack = d.every; e.timer = Math.max(e.timer, 0.5); } }
+}
+
+/* ---- Santa's empty body, and what was inside it ---- */
+const husk = { on: false, x: 0, y: 0, z: 0, yaw: 0, fall: 0, speed: 0, kick: 0, flat: 0, sink: 0 };
+function dropHusk(e) { Object.assign(husk, { on: true, x: e.x, y: e.y, z: e.z, yaw: e.yaw, fall: 0, speed: 0.4, kick: 0, flat: 0, sink: 0 }); }
+function updateHusk(dt) {
+  husk.kick = Math.max(0, husk.kick - dt * 4.5); husk.y = Math.max(0, husk.y - dt * 14);
+  if (husk.on && husk.fall < 1) { husk.speed += dt * 4.5; husk.fall += husk.speed * dt; if (husk.fall >= 1) { husk.fall = 1; shake(0.7); sfx('thud', 0); burst(husk.x - Math.sin(husk.yaw) * 3, 0.3, husk.z - Math.cos(husk.yaw) * 3, 50, 0xffffff, 11, 0.34); } }
+}
+function drawHusk() { // one more Santa instance, lying on his back with no life in him
+  if (!husk.on) return;
+  const i = counts.santa++, k = husk.kick, thick = (1 - husk.flat * 0.93) * (1 + k * 0.42), ease3 = husk.fall * husk.fall;
+  place(husk.x, husk.y + ease3 * 1.75 * thick - husk.sink, husk.z, -Math.PI / 2 * ease3, husk.yaw, k * Math.sin(game.real * 70) * 0.05, 1 + k * 0.16 + husk.flat * 0.18, 1 + husk.flat * 0.05, thick);
+  _c.setRGB(0.62 + k * 1.3, 0.62 + k * 0.5, 0.66 + k * 0.2);
+  for (const part of enemyMeshes.santa) { part.mesh.setMatrixAt(i, _m2.multiplyMatrices(_m, part.matrix)); part.mesh.setColorAt(i, _c); part.poses[0].setXYZW(i, 0, 0, k * 0.5, k * Math.sin(game.real * 55) * 0.12); part.poses[1].setXYZW(i, k * Math.sin(game.real * 47) * 0.25, k * 0.35, 0, 0); }
+}
+// Scenes at one spot are laid out in a simple frame: r metres out from the tree along cut.angle, s metres to the side.
+const outX = (r, s = 0) => Math.sin(cut.angle) * r + Math.cos(cut.angle) * s, outZ = (r, s = 0) => Math.cos(cut.angle) * r - Math.sin(cut.angle) * s;
+const heroAt = (r, s) => { hero.x = outX(r, s); hero.z = outZ(r, s); };
+// The song says "tung" nine times and then "Sahur". Knocks and the burst are timed to it.
+const BIRTH = { still: 0, deal: 2.2, knock: 4.1, tung: 6.3, burst: 8.76, title: 9.9, stare: 12.2, reply: 14, end: 16.2 }, TUNGS = [0.02, 0.3, 0.58, 0.85, 1.1, 1.4, 1.66, 1.94, 2.2];
+const BIRTH_AT = 17, BIRTH_LINES = ['Bhai, your return policy is terrible.', 'I ordered a Santa. Not a tree.', 'Wrong box. Send it back.'];
+function raiseSahur() {
+  const a = Math.atan2(husk.x, husk.z), x = Math.sin(a) * BIRTH_AT, z = Math.cos(a) * BIRTH_AT; quietStage();
+  const e = wave.boss = spawnEnemy('sahur', x, z); e.yaw = a + Math.PI; holdBat(true); if (!audio.clips.sahur) sfx('boss');
+  if (!CONFIG.BOSS_INTRO) { husk.on = false; shake(0.8); startDuel(); return; }
+  e.ghost = true; startCutscene(e, a); heroAt(8.6); cut.dx = Math.sin(a); cut.dz = Math.cos(a);
+  Object.assign(husk, { x: outX(BIRTH_AT - 3.5), y: 0, z: outZ(BIRTH_AT - 3.5), yaw: a + Math.PI, fall: 1 }); snapFigure(sahur, 'poke');
+}
+function knock(power) {
+  husk.kick = power; shake(0.25 + power * 0.4); sfx('knock', 0); sfx('thud', 0); fireLight.intensity = 120 * power;
+  burst(outX(BIRTH_AT), 2.6, outZ(BIRTH_AT), 6 + power * 16, 0xff7a2a, 5 + power * 6, 0.2); burst(outX(BIRTH_AT), 0.3, outZ(BIRTH_AT), 10 + power * 18, 0xffffff, 6 + power * 5, 0.24);
+}
+function updateBirth(dt) {
+  const e = cut.boss, B = BIRTH, t = cut.t;
+  if (t >= B.end) { endCutscene(); return; }
+  const shot = t < B.deal ? 'still' : t < B.knock ? 'deal' : t < B.tung ? 'knock' : t < B.burst ? 'tung' : t < B.title ? 'burst' : t < B.stare ? 'title' : t < B.reply ? 'stare' : 'reply', since = t - B[shot];
+  if (shot !== cut.shot) {
+    cut.shot = shot; $('bossCard').hidden = shot !== 'title';
+    $('caption').textContent = { still: 'Uncanny Santa is not moving.', deal: 'Sheru Bhai: "Sold. Somebody wrap him up."', knock: '', tung: '', burst: '', title: '', stare: 'Tung Tung Tung Sahur: "...Wake. Up."', reply: 'Sheru Bhai: "' + pick(BIRTH_LINES) + '"' }[shot];
+    if (shot === 'burst') {
+      e.ghost = false; husk.flat = 0.01; husk.kick = 0; cut.landed = false; setFigure(sahur, 'burst', 3); shake(1); ui.flash = 1; sfx('boom', 0); sfx('ult', 0); fireLight.intensity = 500; const x = outX(BIRTH_AT), z = outZ(BIRTH_AT);
+      burst(x, 2.5, z, 90, 0xc2162c, 17, 0.42); burst(x, 2.5, z, 50, 0xffffff, 15, 0.36); burst(x, 2.5, z, 40, 0x8a4a2a, 19, 0.3); ring(x, z, 22, 0xff2438, 1.1); ring(x, z, 14, 0xffb052, 0.8); // red cloth, white fur and splinters
+      for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; lightning(x, 2, z, x + Math.sin(a) * 9, 0.2, z + Math.cos(a) * 9); }
+    }
+    if (shot === 'stare') sfx('zap', 0);
+  }
+  const beats = shot === 'knock' ? [[0.35, 0.3], [1.15, 0.45]] : shot === 'tung' ? TUNGS.map((at, i) => [at, 0.5 + i * 0.06]) : [];
+  beats.forEach(([at, power], i) => { if (since >= at && since - dt < at) { knock(power); $('caption').textContent = shot === 'knock' ? '...knock.' : Array(i % 3 + 1).fill('TUNG').join(' '); } });
+  // Until the last beats only the bat comes through. Then he jumps clear, and the suit falls flat like a wrapper.
+  const rise = clamp(since / 0.62, 0, 1);
+  e.x = outX(BIRTH_AT); e.z = outZ(BIRTH_AT); e.yaw = cut.angle + Math.PI; e.run = 0;
+  if (shot === 'tung') { e.ghost = since < TUNGS[3]; e.y = -6.3 + husk.kick * 1.5; setFigure(sahur, 'poke', 2); }
+  else if (shot === 'burst') { e.y = rise < 1 ? -4 + 9.5 * Math.sin(rise * Math.PI * 0.5) : Math.max(0, 5.5 - (since - 0.62) ** 2 * 90); if (e.y <= 0 && rise >= 1 && !cut.landed) { cut.landed = true; shake(1); sfx('boom', 0); sfx('knock', 0); setFigure(sahur, 'slam', 6); ring(e.x, e.z, 15, 0xffffff, 0.7); burst(e.x, 0.3, e.z, 70, 0xffffff, 15, 0.4); } }
+  else if (t >= B.title) { e.y = 0; setFigure(sahur, shot === 'title' ? (since < 0.35 ? 'slam' : 'roar') : shot === 'stare' ? 'tilt' : 'stand', shot === 'title' ? 0.7 : shot === 'stare' ? 1.5 : 1); }
+  if (husk.flat) { husk.flat = Math.min(1, husk.flat + dt * 4); if (t > B.title) husk.sink = Math.min(1.2, husk.sink + dt * 0.35); if (husk.sink >= 1.2) husk.on = false; }
+  fireLight.position.set(e.x, 3, e.z); fireLight.intensity = Math.max(t > B.burst ? 60 : 0, fireLight.intensity - fireLight.intensity * dt * 5);
+  const flick = shot === 'reply' ? Math.max(0, Math.sin((since - 0.7) * 4)) * (since < 1.48 ? 1 : 0) : shot === 'deal' ? Math.max(0, Math.sin(since * 2.4)) * 0.5 : 0; poseSheru(0, flick, shot === 'burst' ? -0.25 : 0, -flick * 0.3, shot === 'burst' ? 0.04 : 0);
+}
+
+function birthCamera(view) {
+  const t = cut.t, B = BIRTH, e = cut.boss, k = (a, b) => clamp((t - B[a]) / (B[b] - B[a]), 0, 1);
+  const from = (r, s, y, ly, fov, roll = 0) => { cam.pos.set(outX(r, s), y, outZ(r, s)); cam.look.set(outX(BIRTH_AT), ly, outZ(BIRTH_AT)); view(fov, roll); };
+  const sheru = p => { cam.pos.set(outX(12.6 - p * 0.7, 1.2), 2, outZ(12.6 - p * 0.7, 1.2)); cam.look.set(hero.x, 2.3, hero.z); view(42, 0.03); };
+  if (cut.shot === 'still') { const p = k('still', 'deal'); from(10.4 + p, 5.4 - p, 1 + p * 0.5, 1.5, 48, 0.04); }
+  else if (cut.shot === 'deal') sheru(k('deal', 'knock'));
+  else if (cut.shot === 'knock') { const p = k('knock', 'tung'); from(13, -7.4 + p, 3.8 - p * 0.6, 1.6, 44, -0.05); }
+  else if (cut.shot === 'tung') { const p = k('tung', 'burst'); from(10.8 + p * 0.9, 6.4 - p * 2.2, 0.9, 1.8 + p * 1.1, 46 - p * 5, 0.03 + p * 0.07); }
+  else if (cut.shot === 'burst') from(8.4, 5.6, 0.7, 3 + Math.max(0, e.y) * 0.75, 60, -0.05);
+  else if (cut.shot === 'title') { const p = k('title', 'stare'); from(6.8 - p, 3.4 - p * 1.6, 0.8, CONFIG.SAHUR.height * 0.56, 56); }
+  else if (cut.shot === 'stare') { const p = k('stare', 'reply'); from(12.2 + p * 0.7, -1.4 + p * 0.6, 6.2, CONFIG.SAHUR.height * 0.78, 42, 0.07 - p * 0.12); }
+  else sheru(k('reply', 'end'));
+}
+
+/* ---- The rescue and the victory ----
+   Times follow the song: the drop is at 9.25s, and the loud part loops from there every 16 seconds, so the last shot starts on a downbeat too. */
+const END = { menace: 0, grin: 3.2, boots: 5, walk: 6.9, face: 8, title: 9.25, turn: 11.6, sky: 12.6, land: 13.2, brag: 14.2, aim: 16, fire: 17.2, hit: 18, leap: 18.35, smash: 19, rain: 19.9, sign: 22, ask: 25.25, buy: 28, sealed: 30.6, stand: 33.25 }, END_SHOTS = Object.keys(END), CREDITS_AT = 3.4;
+const END_TEXT = {
+  menace: 'Tung Tung Tung Sahur: "You cannot... buy... morning."', grin: 'Sheru Bhai: "You brought a stick. I brought contacts."', boots: 'Somewhere, a retired man put down his tea.', walk: '', face: 'Tiger Muthuvel Pandian: "Hukum."', title: '', turn: 'Tung Tung Tung Sahur: "...Tung?"',
+  sky: '', land: '', brag: 'Mukhathala Sravanan: "Start without me? Never."', aim: 'Tiger Muthuvel Pandian: "Good morning."', fire: '', hit: '', leap: '', smash: '', rain: 'Sahur has been cancelled.', sign: 'Sheru Bhai: "One North Pole. Paid in full."', ask: 'Elf: "But Bhai... we have no Santa now."',
+  buy: 'Sheru Bhai: "Then buy a new one. The OG Santa."', sealed: 'Sheru Bhai: "Sealed box. And check inside it this time."', stand: '',
+};
+const FOE_AT = 15, TIGER_AT = 32;
+function startFinale() {
+  quietStage(); const a = GATES.reduce((best, g) => Math.abs(angleDelta(g, Math.atan2(sahur.x, sahur.z))) < Math.abs(angleDelta(best, Math.atan2(sahur.x, sahur.z))) ? g : best);
+  startFilm('finale', 'Tiger Muthuvel Pandian', 'Retired. Supposedly.'); document.body.classList.remove('film'); // this one can be skipped
+  if (!deed.children.length) buildDeed(); // drawn this late so the sign font is ready
+  Object.assign(cut, { angle: a, dx: Math.sin(a), dz: Math.cos(a) }); husk.on = false; holdBat(true); hero.scale = 1; tiger.on = false; snapFigure(tiger, 'stand'); warhead.visible = true;
+  if (!CONFIG.CINEMATICS) cut.t = END.stand;
+}
+function clearFinale() {
+  if (cut.foe?.active) { cut.foe.active = false; aliveCount--; }
+  cut.foe = null; cut.on = husk.on = false; cut.kind = ''; wave.rising = wave.ending = 0; sahur.on = sahur.film = tiger.on = false; sahur.tilt = 0; rocket.visible = batMesh.visible = deed.visible = false; fireLight.intensity = 0; hideAlly(); stopClip('hukum', 0.8);
+  document.body.classList.remove('cut', 'film'); $('bars').classList.remove('on'); $('bossCard').hidden = true; $('caption').textContent = ''; clock.last = performance.now();
+}
+function explode(x, y, z, size) { shake(1); ui.flash = 0.8; sfx('boom', 0); fireLight.position.set(x, y + 1, z); fireLight.intensity = 700; burst(x, y, z, 60 * size, 0xff7a2a, 17 * size, 0.5, 6); burst(x, y, z, 40 * size, 0xffd23c, 13 * size, 0.4, 6); burst(x, y, z, 26 * size, 0x3a3038, 9 * size, 0.6, 2); ring(x, z, 13 * size, 0xffb052, 0.7); }
+function enterShot(shot) {
+  const at = (r, s) => [outX(r, s), outZ(r, s)]; $('caption').textContent = END_TEXT[shot]; $('bossCard').hidden = shot !== 'title' && shot !== 'stand';
+  if (shot === 'menace') { sahur.film = sahur.on = true; sahur.y = sahur.tilt = sahur.run = sahur.flash = 0; [sahur.x, sahur.z] = at(FOE_AT); sahur.yaw = cut.angle + Math.PI; heroAt(9); }
+  if (shot === 'boots') { tiger.on = true; tiger.phase = 0; }
+  if (shot === 'title') { explode(outX(39, 5), 1, outZ(39, 5), 1); explode(outX(39, -5), 1, outZ(39, -5), 1); }
+  if (shot === 'turn') sfx('zap', 0);
+  if (shot === 'sky') { [ally.x, ally.z] = at(18, 8); ally.y = 34; ally.spin = 0; ally.yaw = Math.atan2(sahur.x - ally.x, sahur.z - ally.z); ally.mode = 'film'; allyRoot.visible = true; poseAlly(); snapAlly(POSES.dive); sfx('rise', 0); }
+  if (shot === 'land') { ally.y = 0; shake(1); ui.flash = 0.5; sfx('boom', 0); sfx('chenda', 0); ring(ally.x, ally.z, 15, 0xffc21a, 0.9); ring(ally.x, ally.z, 9, 0xffffff, 0.6); burst(ally.x, 0.3, ally.z, 80, 0xffffff, 16, 0.4); burst(ally.x, 0.5, ally.z, 40, 0xffb52e, 14, 0.28); }
+  if (shot === 'fire') { warhead.visible = false; rocket.visible = true; sfx('dash', 0); sfx('boom', 0); shake(0.7); burst(outX(TIGER_AT + 2.4), 3, outZ(TIGER_AT + 2.4), 50, 0xd8d4d0, 12, 0.6, 1); burst(outX(TIGER_AT - 2), 3.1, outZ(TIGER_AT - 2), 24, 0xffb052, 10, 0.4, 2); }
+  if (shot === 'hit') { rocket.visible = false; explode(sahur.x, 3, sahur.z, 1.3); }
+  if (shot === 'smash') {
+    sahur.on = false; explode(sahur.x, 1, sahur.z, 1.2); ui.flash = 1; sfx('ult', 0); sfx('chenda', 0); sfx('knock', 0); burst(sahur.x, 1.5, sahur.z, 130, 0x8a4a2a, 21, 0.55); burst(sahur.x, 1, sahur.z, 70, 0xc98a5a, 16, 0.4);
+    for (let i = 0; i < 5; i++) ring(sahur.x, sahur.z, 40 - i * 7, i % 2 ? 0xffffff : 0xffb52e, 1.1 - i * 0.12, 0.2 + i * 0.35); for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; lightning(sahur.x, 0.6, sahur.z, sahur.x + Math.sin(a) * 14, 0.3, sahur.z + Math.cos(a) * 14); }
+  }
+  if (shot === 'sign' || shot === 'stand') { deed.visible = true; deed.rotation.set(0, cut.angle, 0); }
+  if (shot === 'sign') { heroAt(9); cut.landed = false; hideAlly(); tiger.on = batMesh.visible = false; fireLight.intensity = 0; }
+  if (shot === 'ask') { [cut.dx, cut.dz] = [Math.sin(cut.angle), Math.cos(cut.angle)]; cut.foe = spawnEnemy('elf', ...at(11, -1.7)); if (cut.foe) { cut.foe.size = 1.1; cut.foe.run = 0; cut.foe.yaw = Math.atan2(hero.x - cut.foe.x, hero.z - cut.foe.z); } }
+  if (shot === 'stand') { // everything is placed from scratch, so skipping lands on exactly the same picture
+    if (cut.foe?.active) { cut.foe.active = false; aliveCount--; }
+    cut.foe = null; sahur.on = rocket.visible = batMesh.visible = false; const out = cut.angle; heroAt(10.6, 0); hero.y = 0;
+    tiger.on = true; [tiger.x, tiger.z] = at(10, -3); tiger.y = tiger.run = 0; tiger.yaw = out + 0.12; warhead.visible = true; snapFigure(tiger, 'proud');
+    [ally.x, ally.z] = at(10, 3.2); ally.y = ally.spin = 0; ally.yaw = out - 0.12; ally.mode = 'film'; allyRoot.visible = true; ally.trail.length = 0; poseAlly(); snapAlly(POSES.stand); setBeam(0, 0, 0);
+    deed.position.set(outX(8.2, -6.2), 0, outZ(8.2, -6.2)); deed.rotation.y = out + 0.3; ui.flash = 0.8; shake(0.5); sfx('boom', 0); fireLight.intensity = 0;
+    const card = $('bossCard'); card.className = 'finale win'; document.body.classList.add('film'); card.children[0].textContent = 'North Pole: Sold'; card.children[1].textContent = 'Proud owner: Sheru Bhai';
+  }
+}
+function updateFinale(dt) {
+  const t = cut.t, T = END; let shot = 'menace'; for (const s of END_SHOTS) if (t >= T[s]) shot = s;
+  if (shot !== cut.shot) { cut.shot = shot; enterShot(shot); }
+  const since = t - T[shot], p = clamp(since / ((T[END_SHOTS[END_SHOTS.indexOf(shot) + 1]] ?? T.stand + 6) - T[shot]), 0, 1);
+  fireLight.intensity -= fireLight.intensity * dt * 3.5;
+  // Sahur gets up once more, hears the song, and learns about rockets.
+  sahur.flash = Math.max(0, sahur.flash - dt * 5); sahur.phase += dt;
+  if (shot === 'menace') setFigure(sahur, since < 1.1 ? 'kneel' : 'raise', since < 1.1 ? 1 : 0.22);
+  else if (t < T.turn) setFigure(sahur, 'raise', 0.5);
+  else if (t < T.hit) { sahur.yaw += angleDelta(sahur.yaw, cut.angle) * Math.min(1, dt * 7); setFigure(sahur, 'tilt', 1.4); }
+  else if (t < T.smash) { const k = (t - T.hit) / (T.smash - T.hit); setFigure(sahur, 'flail', 1.6); sahur.y = Math.sin(Math.min(1, k * 1.08) * Math.PI) * 7.5; sahur.tilt = -k * TAU * 1.25; if (Math.random() < dt * 60) burst(sahur.x, sahur.y + 3, sahur.z, 1, pick([0xff7a2a, 0x3a3038]), 3, 0.4, 2); }
+  // Tiger walks in without hurrying.
+  if (tiger.on && t < T.sign) {
+    const walk = clamp((t - T.boots) / (T.face + 0.5 - T.boots), 0, 1), r = 46 - (46 - TIGER_AT) * walk, walking = walk < 1 && walk > 0, before = Math.floor(tiger.phase / Math.PI); tiger.x = outX(r); tiger.z = outZ(r); tiger.yaw = cut.angle + Math.PI; tiger.run = damp(tiger.run, walking ? 1 : 0, 9, dt); if (walking) tiger.phase += dt * 6.6;
+    if (walking && Math.floor(tiger.phase / Math.PI) !== before) { sfx('thud', 0); shake(0.12); burst(tiger.x, 0.1, tiger.z, 8, 0xffffff, 3, 0.2); }
+    if (t < T.title + 1 && Math.random() < dt * 34) { const r = rand(41, 47), side = pick([-1, 1]) * rand(2.6, 6); burst(outX(r, side), 0.3, outZ(r, side), 1, 0x9a8aa8, 1.5, 0.6, -1.4); } // smoke at the gate
+    setFigure(tiger, shot === 'face' && since > 0.15 && since < 1.05 ? 'glasses' : t >= T.aim && t < T.fire ? 'aim' : t >= T.fire && since < 0.5 && shot === 'fire' ? 'recoil' : t >= T.fire ? 'aim' : 'stand', shot === 'fire' ? 3 : 1);
+  }
+  if (shot === 'fire') { const r = TIGER_AT - 3 - (TIGER_AT - 3 - FOE_AT) * p * (0.55 + 0.45 * p); rocket.position.set(outX(r), 3.1 + p * 0.6, outZ(r)); rocket.rotation.set(0, cut.angle + Math.PI, 0); rocket.rotateZ(t * 14); burst(outX(r + 0.8), 3.1 + p * 0.6, outZ(r + 0.8), 2, 0xff9a3c, 1.4, 0.24, -1); burst(outX(r + 1.6), 3.1 + p * 0.6, outZ(r + 1.6), 1, 0xb8b0b4, 1.4, 0.3, -1); fireLight.position.set(outX(r), 3, outZ(r)); fireLight.intensity = 90; }
+  // Sravanan drops in, waits his turn, and finishes the job.
+  if (t >= T.sky && t < T.sign) {
+    let pose = POSES.stand, force = 1;
+    if (shot === 'sky') { ally.y = 34 * (1 - p * p); pose = POSES.dive; } else if (shot === 'land') { pose = since < 0.6 ? POSES.kneel : POSES.low; force = since < 0.12 ? 5 : 1.1; } else if (shot === 'brag') { pose = POSES.moustache; force = 0.9; } else if (shot === 'aim' || shot === 'fire') pose = POSES.wind;
+    else if (shot === 'hit' || shot === 'leap') { const k = clamp((t - T.hit) / (T.smash - T.hit), 0, 1), from = [outX(18, 8), outZ(18, 8)], to = [outX(FOE_AT + 1.6, 1.6), outZ(FOE_AT + 1.6, 1.6)]; ally.x = from[0] + (to[0] - from[0]) * k; ally.z = from[1] + (to[1] - from[1]) * k; ally.y = Math.sin(k * Math.PI) * 9; ally.yaw = Math.atan2(sahur.x - ally.x, sahur.z - ally.z); pose = k < 0.72 ? POSES.overhead : POSES.smash; force = k < 0.72 ? 2.4 : 4; }
+    else if (shot === 'smash' || shot === 'rain') { ally.y = 0; pose = shot === 'rain' && since > 0.7 ? POSES.stand : POSES.smash; force = shot === 'rain' ? 0.6 : 2; }
+    setBeam(ally.x, ally.z, shot === 'sky' ? 1 : shot === 'land' ? Math.max(0, 1 - since * 1.4) : 0); moveAlly(pose, dt, force); drawTrail(shot === 'sky' || shot === 'hit' || shot === 'leap');
+  }
+  if (shot === 'smash' || shot === 'rain') { // the bat is all that is left of him
+    const k = t - T.smash; batMesh.visible = true; const y = Math.max(1.35, 3 + k * 15 - k * k * 9.5); batMesh.position.set(outX(FOE_AT - 2.5, -2.6), y, outZ(FOE_AT - 2.5, -2.6)); batMesh.rotation.set(y > 1.35 ? k * 13 : 0.16, 0, Math.PI + 0.14); if (y <= 1.35 && !cut.landed) { cut.landed = true; sfx('knock', 0); shake(0.3); burst(batMesh.position.x, 0.2, batMesh.position.z, 16, 0xffffff, 5, 0.22); }
+    if (Math.random() < dt * 40) burst(outX(FOE_AT + rand(-6, 6), rand(-7, 7)), rand(7, 11), outZ(FOE_AT + rand(-6, 6), rand(-7, 7)), 1, pick([0x8a4a2a, 0xc98a5a, 0x5a2e1a]), 1, 0.42, 9);
+  }
+  if (shot === 'sign') { const k = clamp(since / 0.45, 0, 1), y = 9 * (1 - k * k); deed.position.set(outX(9.6, 2.9), y, outZ(9.6, 2.9)); if (k >= 1 && !cut.landed) { cut.landed = true; shake(0.7); sfx('thud', 0); sfx('buy', 0); burst(deed.position.x, 0.2, deed.position.z, 40, 0xffffff, 9, 0.3); burst(hero.x, 4, hero.z, 40, 0xffd23c, 10, 0.24); } }
+  if (cut.foe?.active) { const f = cut.foe; f.phase += dt * 4; f.lunge = shot === 'ask' ? 0.45 + Math.sin(t * 9) * 0.2 : 0.1; }
+  if (shot === 'stand') {
+    tiger.phase += dt; moveAlly(since > 1 && since % 9 < 3.2 ? POSES.moustache : POSES.stand, dt, 0.7); drawTrail(false); setFigure(tiger, since % 11 > 5 && since % 11 < 6.4 ? 'glasses' : 'proud', 0.8);
+    if (Math.random() < dt * 26) burst(outX(rand(7, 15), rand(-8, 8)), rand(7, 9), outZ(rand(7, 15), rand(-8, 8)), 1, pick([0x54d67a, 0xffd23c, 0x54d67a]), 1.5, 0.26, 2.5); // it rains money
+    if (Math.floor(t / 1.15) !== Math.floor((t - dt) / 1.15)) { const x = outX(rand(-14, 0), rand(-20, 20)), z = outZ(rand(-14, 0), rand(-20, 20)), y = rand(13, 19), c = pick([0xff4f6a, 0xffc93c, 0x54d67a, 0x35e0ff, 0xd42bd0]); burst(x, y, z, 46, c, 13, 0.5, 5); burst(x, y, z, 20, 0xffffff, 8, 0.3, 4); sfx('thud', 0); } // fireworks
+    if (since >= CREDITS_AT && game.state === 'play') { $('bossCard').hidden = true; stats.won = true; gameOver(); }
+  }
+  // Sheru: worn out, then smug, then in charge.
+  const flick = shot === 'grin' ? Math.max(0, Math.sin((since - 0.5) * 3.6)) * (since < 1.37 ? 1 : 0) : shot === 'sign' ? (since < 0.5 ? 0 : Math.exp(-(since - 0.5) * 1.2)) : shot === 'buy' ? Math.max(0, Math.sin(since * 2.2)) * 0.9 : shot === 'stand' ? Math.max(0, Math.sin(since * 0.9)) ** 6 : 0;
+  poseSheru(0, flick, shot === 'menace' ? 0.28 - p * 0.1 : -0.05, -flick * 0.3, shot === 'menace' ? 0.012 : 0);
+  if (flick > 0.55 && Math.random() < dt * 40) burst(hero.x + cut.dz * 1.1, 3, hero.z - cut.dx * 1.1, 1, 0x54d67a, 2.5, 0.14, 6);
+}
+function finaleCamera(view) {
+  const t = cut.t, T = END, shot = cut.shot, next = T[END_SHOTS[END_SHOTS.indexOf(shot) + 1]], k = next ? clamp((t - T[shot]) / (next - T[shot]), 0, 1) : 0, slow = k * k * (3 - 2 * k), tall = clamp((1.3 - camera.aspect) / 0.8, 0, 1);
+  const from = (r, s, y, lr, ls, ly, fov, roll = 0) => { cam.pos.set(outX(r, s), y, outZ(r, s)); cam.look.set(outX(lr, ls), ly, outZ(lr, ls)); view(fov, roll); };
+  const near = (r, s, y, d) => from(r + d, s + 1.1, y - 0.2, r, s, y, 42, 0.03);
+  if (shot === 'menace') from(4.6 + k * 0.5, 2.1, 1.3, FOE_AT, -0.3, 3.4 + slow * 0.7, 52, -0.04);
+  else if (shot === 'grin') near(9, 0, 2.35, 4 - k * 0.8);
+  else if (shot === 'boots') from(40.5 - k * 2, 1.2, 0.45, 46 - k * 6, 0, 0.8 + k * 0.4, 42, 0.05);
+  else if (shot === 'walk') from(31.5, -2.2 + k * 1.2, 0.9, 39, 0, 2.1, 38, -0.04);
+  else if (shot === 'face') { const r = Math.hypot(tiger.x, tiger.z); from(r - 2.7 + k * 0.4, -0.95, 3.1, r, -0.05, 3.2, 36, 0.03); }
+  else if (shot === 'title') from(TIGER_AT - 5.6 - k * 1.6, 0, 0.75, TIGER_AT, 0, 2.35, 50);
+  else if (shot === 'turn') from(FOE_AT + 6.2 - k * 1.2, -0.8, 5.2, FOE_AT, 0, 5.7, 40, 0.06 + k * 0.08);
+  else if (shot === 'sky') from(12.5, 14.5, 0.8, 18, 8, Math.min(ally.y + 2, 14), 58, -0.05);
+  else if (shot === 'land') from(12.6 + k * 0.8, 13.6 - k * 0.8, 1, 18, 8, 1.9 + k, 48, -0.03);
+  else if (shot === 'brag') from(14.6, 11.2 - k * 0.7, 3.2, 18, 8, 3.55, 44, 0.03);
+  else if (shot === 'aim') from(TIGER_AT + 5.4 - k * 0.6, 2.5, 3.6, FOE_AT, -1, 2.8, 44);
+  else if (shot === 'fire') { const r = Math.hypot(rocket.position.x, rocket.position.z); from(r + 2.4, -2.6, rocket.position.y + 0.7, r - 5, 0.3, rocket.position.y, 62, 0.06); }
+  else if (shot === 'hit') from(18, -13.5, 1.6, FOE_AT + 1, 1, 4.6, 58, 0.05);
+  else if (shot === 'leap') from(18, -13.5, 1.6, FOE_AT + 1, 0.8, 6.4, 58, 0.03);
+  else if (shot === 'smash') from(18 + k, -14 - k * 3, 1.7 + k * 1.2, FOE_AT, 0, 2.8, 58);
+  else if (shot === 'rain') from(6.2 + k * 0.8, -5, 1.1, 14, -1, 2.4, 50, 0.02);
+  else if (shot === 'sign') from(17.4 - k * 2 + tall * 2, 0.6, 1.7, 8, 1.2, 2.9, 50);
+  else if (shot === 'ask') from(15.4 - k * 0.8, 2.9, 2.1, 10, -0.9, 2, 42, 0.02);
+  else if (shot === 'buy') near(9, 0, 2.35, 4.2 - k * 0.6);
+  else if (shot === 'sealed') from(12.7 - k * 0.4, 0.5, 1.5, 9, 0, 2.5, 42, -0.04);
+  else { const s = t - T.stand, push = 1 - Math.exp(-s * 0.55), sway = Math.sin(s * 0.21) * 2.2 * push, q = clamp((s - CREDITS_AT) / 1.6, 0, 1), aside = q * q * (3 - 2 * q); from(25 - push * 7.8 + tall * 9 + aside * (1 - tall) * 5, sway, 0.9 + push * 0.7, 9, tall ? 0 : -3.6 * aside, 3.6 - (tall ? 3.4 : 0.6) * aside, 46); }
+}
+function keepRuling() { // the shop doors stay open: play on after winning
+  if (!stats.won) return;
+  clearFinale(); stats.won = false; game.state = 'play'; hero.yaw = Math.atan2(cut.dx, cut.dz); hero.vx = hero.vz = 0; $('over').hidden = true; $('hud').hidden = false; $('touch').hidden = !input.touch; document.activeElement.blur(); openShop();
+}
+// Copies the boss's state onto the figure. In the finale the script moves him instead.
+function animateCast(dt) {
+  if (!sahur.film) {
+    const e = enemies.find(o => o.active && o.type === 'sahur'); sahur.on = Boolean(e) && !e.ghost;
+    if (e) Object.assign(sahur, { x: e.x, y: e.y, z: e.z, yaw: e.yaw, run: e.run, phase: e.phase, flash: e.flash, frozen: e.freeze > 0, tilt: 0 });
+  }
+  animateFigure(sahur, dt); animateFigure(tiger, dt); updateHusk(dt);
 }
 
 /* ============================================================ CHAOS */
@@ -1985,6 +2401,7 @@ function steerBoss(e, dt, rush) {
   // Walk round the trunk instead of into it.
   const steer = (x, z, speed) => { const r = Math.hypot(e.x, e.z) || 1, near = clamp(1 - (r - CONFIG.ARENA.treeRadius - d.radius) / 3, 0, 1), into = -(x * e.x + z * e.z) / r, turn = e.x * uz - e.z * ux > 0 ? 1 : -1; if (near > 0 && into > 0) { x += e.z / r * turn * near * 1.6 * -1; z += -e.x / r * turn * near * 1.6 * -1; const l = Math.hypot(x, z) || 1; x /= l; z /= l; } e.dx = x * speed; e.dz = z * speed; };
   if (angry && !e.stage) { e.stage = 1; popup(e.x, midY(e) + 4, e.z, BOSS_ANGRY[e.type], '#ff2438', 44); ring(e.x, e.z, 12, 0xff2438, 0.6); shake(0.6); sfx('boss'); }
+  if (e.type === 'sahur') { steerSahur(e, dt, { x: ux, z: uz, d: hd }, hurry, angry, face, steer); return; }
   if (e.type === 'marco') { steerMarco(e, dt, { x: ux, z: uz, d: hd }, hurry, angry, face, steer); return; }
   if (e.type === 'santa') {
     // 0 chase, 1 stomp wind-up, 2 leaping, 3 recover, 4 gift storm, 5 glitched away
@@ -2056,7 +2473,7 @@ function updateEnemies(dt) {
     e.flash = Math.max(0, e.flash - dt * 7); e.freeze = Math.max(0, e.freeze - dt); e.stomped -= dt; e.lunge = Math.max(0, e.lunge - dt * 3.5);
     const active = e.freeze <= 0, pace = active ? rush * (chaos.on.disco ? beat * 1.5 : 1) : 0;
     let wantX = 0, wantZ = 0;
-    if (active) { e.phase += dt * (e.type === 'elf' ? 11 : e.type === 'santa' ? 3.2 : e.type === 'naqli' ? 10 : e.type === 'marco' ? (e.state === 2 ? 15 : 5) : 7) * rush; e.attack -= dt; e.timer -= dt; }
+    if (active) { e.phase += dt * (e.type === 'elf' ? 11 : e.type === 'santa' ? 3.2 : e.type === 'naqli' ? 10 : e.type === 'marco' || e.type === 'sahur' ? (e.state === 2 ? 15 : 5.5) : 7) * rush; e.attack -= dt; e.timer -= dt; }
     if (e.type === 'gift') {
       if (e.timer <= 0) { e.active = false; aliveCount--; explodeGift(e, false); continue; }
       if (e.y > 0 || e.vy > 0) { wantX = e.dx; wantZ = e.dz; }
@@ -2100,7 +2517,7 @@ function updateEnemies(dt) {
     if (active && e.type !== 'gift') {
       const hx = hero.x - e.x, hz = hero.z - e.z, hd = Math.hypot(hx, hz), touch = d.radius * 0.75 + 0.55;
       if (hd < touch && hero.y < 2.5) {
-        if (d.boss) { if (e.state === 2 && e.type !== 'santa') hurtHero(e.type === 'marco' ? d.chargeDmg : d.dashDmg, hx / (hd || 1), hz / (hd || 1), 22); }
+        if (d.boss) { if (e.state === 2 && e.type !== 'santa') hurtHero(d.chargeDmg ?? d.dashDmg, hx / (hd || 1), hz / (hd || 1), 22); }
         else if (hero.scale > 1.6) damageEnemy(e, 4, -hx / (hd || 1), -hz / (hd || 1), 12);
         else if (e.type !== 'elf' || (e.uid % 3 === 0)) bumpHero(hx / (hd || 1), hz / (hd || 1), e.type === 'elf' ? 9 : 18);
       }
@@ -2177,7 +2594,7 @@ function updateEffects(dt) {
   for (const b of bolts) b.life -= dt;
   for (const r of rings) { if (r.life <= 0) continue; r.life -= dt; const t = 1 - Math.max(0, r.life) / r.max, k = 1 - (1 - t) ** 3; r.mesh.scale.set(r.radius * k + 0.01, 1, r.radius * k + 0.01); r.mesh.material.opacity = (1 - t * t) * 0.75; if (r.life <= 0) r.mesh.visible = false; }
   tree.shake = Math.max(0, tree.shake - dt * 2.2); tree.sqz = damp(tree.sqz, 0, 9, dt);
-  updateAlly(dt); animateMarco(dt);
+  updateAlly(dt); animateMarco(dt); animateCast(dt);
   if (storm.on) { storm.t += dt; if (storm.out >= 0 && (storm.out += dt) > 1.5) storm.on = false; }
   let landed = false;
   for (let i = 0; i < ornaments.length; i++) {
@@ -2221,9 +2638,11 @@ const mood = { dark: 0, disco: 0, surge: 0, slip: 0 };
 function updateMood(rdt) {
   const on = chaos.on, live = game.state === 'play';
   for (const [k, v] of [['dark', on.blackout], ['disco', on.disco], ['surge', on.surge], ['slip', on.slippery]]) mood[k] = damp(mood[k], live && v ? 1 : 0, 5, rdt);
-  if (cut.on && !cut.boss) { mood.dark = 0.8; mood.surge = cut.kind === 'giant' ? 0.55 : cut.kind === 'ally' ? 0.12 : cut.kind === 'outbid' ? 0.9 : 0; }
-  else if (cut.on) { const calm = cut.shot === 'hero' || cut.shot === 'reply'; mood.dark = calm ? 0.4 : cut.shot === 'stand' ? 0.55 : 0.8; mood.surge = calm ? 0.2 : cut.shot === 'stand' ? 0.6 : 0.9; }
-  const star = cut.boss && cut.on && cut.shot !== 'hero' && cut.shot !== 'reply' ? cut.boss : cut.on && cut.kind === 'ally' && cut.shot !== 'call' ? ally : hero; // who gets the spotlight
+  const calmFinale = cut.shot === 'stand' || cut.shot === 'sign' || cut.shot === 'ask' || cut.shot === 'buy' || cut.shot === 'sealed';
+  if (cut.on && cut.kind === 'finale') { mood.dark = damp(mood.dark, calmFinale ? 0.3 : 0.72, 6, rdt); mood.surge = damp(mood.surge, cut.shot === 'menace' ? 0.7 : 0, 5, rdt); }
+  else if (cut.on && !cut.boss) { mood.dark = 0.8; mood.surge = cut.kind === 'giant' ? 0.55 : cut.kind === 'ally' ? 0.12 : cut.kind === 'outbid' ? 0.9 : 0; }
+  else if (cut.on) { const calm = ['hero', 'reply', 'deal'].includes(cut.shot); mood.dark = calm ? 0.4 : cut.shot === 'stand' ? 0.55 : 0.8; mood.surge = calm ? 0.2 : cut.shot === 'stand' ? 0.6 : 0.9; }
+  const star = cut.on && cut.kind === 'finale' ? (calmFinale || cut.shot === 'grin' ? hero : ['boots', 'walk', 'face', 'title', 'aim'].includes(cut.shot) ? tiger : ['sky', 'land', 'brag'].includes(cut.shot) ? ally : sahur) : cut.boss && cut.on && !['hero', 'reply', 'deal'].includes(cut.shot) ? cut.boss : cut.on && cut.kind === 'ally' && cut.shot !== 'call' ? ally : hero; // who gets the spotlight
   const d = 1 - mood.dark * 0.93, t = game.real;
   scene.background.copy(SKY.night).lerp(SKY.surge, mood.surge * (0.6 + Math.sin(t * 8) * 0.3)).lerp(SKY.dark, mood.dark);
   if (mood.disco > 0.02) scene.background.lerp(_c.setHSL(t * 0.35 % 1, 0.8, 0.22), mood.disco);
@@ -2247,14 +2666,14 @@ function updateMood(rdt) {
   for (const m of treeMaterials) m.opacity = tree.opacity;
   ornamentMesh.material.transparent = tree.opacity < 0.98; ornamentMesh.material.opacity = Math.max(0.45, tree.opacity);
   const q = tree.sqz * 0.06, sway = Math.sin(t * 1.3) * 0.012;
-  treeRoot.scale.set(1 + q, 1 - q, 1 + q); tree.yaw += angleDelta(tree.yaw, live ? Math.atan2(hero.x, hero.z) : Math.PI) * (1 - Math.exp(-2.5 * rdt)); // the grin follows you
+  treeRoot.scale.set(1 + q, 1 - q, 1 + q); tree.yaw += angleDelta(tree.yaw, live || cut.on ? Math.atan2(hero.x, hero.z) : Math.PI) * (1 - Math.exp(-2.5 * rdt)); // the grin follows you
   treeRoot.rotation.set(Math.sin(t * 41) * tree.shake * 0.05, tree.yaw, sway + Math.sin(t * 47) * tree.shake * 0.05);
   if (ui.flash > 0) { ui.flash = Math.max(0, ui.flash - rdt * 2.6); $('flash').style.opacity = ui.flash; }
   flexTime.value = t;
   treePose.a.set(0, 0, tree.sqz, Math.sin(t * 1.1) * 0.012 + Math.sin(t * 31) * tree.shake * 0.02); treePose.b.set(0, Math.sin(t * 0.8 + 1) * 0.01 + tree.sqz * 0.03, 1, 0);
   starSprite.position.x = treePose.a.w * CONFIG.MODELS.tree.height; starSprite.scale.setScalar(5 + Math.sin(t * 4) * 0.8); starSprite.material.opacity = 0.75 * tree.opacity;
 }
-const counts = { elf: 0, snowman: 0, reindeer: 0, santa: 0, naqli: 0, marco: 0, gift: 0 };
+const counts = { elf: 0, snowman: 0, reindeer: 0, santa: 0, naqli: 0, marco: 0, sahur: 0, gift: 0 };
 const place = (x, y, z, rx, ry, rz, sx, sy, sz) => _m.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(sx, sy, sz));
 function drawEntities() {
   let blobs = 0; for (const k in counts) counts[k] = 0;
@@ -2281,6 +2700,8 @@ function drawEntities() {
     for (const part of enemyMeshes[e.type] || []) { part.mesh.setMatrixAt(i, _m2.multiplyMatrices(_m, part.matrix)); part.mesh.setColorAt(i, _c); part.poses[0].setXYZW(i, p, e.run, act, e.lag); part.poses[1].setXYZW(i, twist, e.bow + e.lunge * (e.type === 'naqli' ? 0.12 : 0.45), e.freeze > 0 ? 0 : 1, 0); }
     const b = e.def.radius * 1.15 / (1 + e.y * 0.12); blobMesh.setMatrixAt(blobs++, _m.makeScale(b, 1, b).setPosition(e.x, 0.05, e.z));
   }
+  drawHusk();
+  for (const f of [sahur, tiger]) if (f.film || f === tiger) if (f.on) blobMesh.setMatrixAt(blobs++, _m.makeScale(f.height * 0.2, 1, f.height * 0.2).setPosition(f.x, 0.05, f.z));
   for (const type in enemyMeshes) for (const part of enemyMeshes[type]) { flushPool(part.mesh, counts[type]); part.poses[0].needsUpdate = part.poses[1].needsUpdate = true; }
   for (const g of guards) if (g.active) blobMesh.setMatrixAt(blobs++, _m.makeScale(0.8, 1, 0.8).setPosition(g.x, 0.05, g.z));
   flushPool(blobMesh, blobs);
@@ -2389,6 +2810,7 @@ function setPaused(on) {
 }
 const FUNNY = /goat|duck|slipper|sock|grand|haunted|tax|divorce|fart|banana|uncle|aunt|ex\b|mother|cousin|used|angry|tiny|illegal|emotional|samosa|refund/i;
 function verdict() {
+  if (stats.won) return `Undisputed owner of the North Pole. Sheru Bhai closed ${stats.kills} deals, hung ${stats.hung} ornament${stats.hung === 1 ? '' : 's'}${stats.orders.length ? ` and placed ${stats.orders.length} buy order${stats.orders.length === 1 ? '' : 's'}` : ''}. The new OG Santa ships on Monday, sealed.`;
   const best = [...stats.orders].sort((a, b) => funny(b) - funny(a))[0], worst = Object.entries(stats.hurt).sort((a, b) => b[1] - a[1]).find(([id]) => id !== 'none');
   const rank = wave.n >= 15 ? 'North Pole billionaire' : wave.n >= 10 ? 'Certified arctic tycoon' : wave.n >= 5 ? 'Regional snow manager' : wave.n >= 3 ? 'Part-time landlord' : 'Unpaid intern';
   return `${rank}. Sheru Bhai hung ${stats.hung} ornament${stats.hung === 1 ? '' : 's'}${best ? `, spent company money on "${best.text}"` : ', never placed a single buy order'}, and ${stats.lostTo ? `was outbid by ${BOSS_CARDS[stats.lostTo].name}` : worst ? `lost the most to "${CHAOS_EVENTS[worst[0]].name}"` : 'has only himself to blame'}.`;
@@ -2400,24 +2822,25 @@ function gameOver() {
   const record = game.score > ui.best;
   if (record) { ui.best = game.score; try { localStorage.setItem('sheru-best', String(ui.best)); } catch { /* storage blocked: the best score just lasts for this visit */ } }
   $('finalScore').textContent = game.score.toLocaleString('en'); $('finalBest').textContent = record ? `Your highest score so far. You reached wave ${wave.n}` : `Best: ${ui.best.toLocaleString('en')}. You reached wave ${wave.n}`;
-  $('overTitle').textContent = stats.lostTo ? 'Outbid' : 'Bankrupt'; $('lostLine').textContent = stats.lostTo ? BOSS_CARDS[stats.lostTo].name + ' won. Sheru Bhai lost.' : 'The tree is gone. Sheru Bhai lost.';
+  $('over').classList.toggle('won', stats.won); $('rule').hidden = !stats.won; $('bars').classList.remove('on'); $('caption').textContent = '';
+  $('overTitle').textContent = stats.won ? 'Sold!' : stats.lostTo ? 'Outbid' : 'Bankrupt'; $('lostLine').textContent = stats.won ? 'Sheru Bhai won. The North Pole is his.' : stats.lostTo ? BOSS_CARDS[stats.lostTo].name + ' won. Sheru Bhai lost.' : 'The tree is gone. Sheru Bhai lost.';
   $('verdict').textContent = verdict(); $('hud').hidden = true; $('touch').hidden = true; $('buy').hidden = true; $('over').hidden = false; $('again').focus();
 }
 function startGame() {
   initAudio(); for (const name in audio.clips) stopClip(name, 0.1);
-  endCutscene(false);
+  endCutscene(false); clearFinale();
   Object.assign(game, { state: 'play', paused: false, time: 0, slow: 0, hitstop: 0, trauma: 0, score: 0, coins: CONFIG.BUY.startCoins, dying: 0 });
   Object.assign(hero, { x: 0, y: 0, z: -11, vx: 0, vy: 0, vz: 0, yaw: Math.PI, scale: 1, aimX: 0, aimZ: 1, fire: 0, punch: 0, dash: 0, dashCd: 0, stun: 0, safe: 0, spin: 0, ult: CONFIG.ULT.startCharge });
   Object.assign(tree, { hp: CONFIG.TREE.hp, maxHp: CONFIG.TREE.hp, shake: 0, sqz: 0 });
   Object.assign(mods, { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 });
-  Object.assign(stats, { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null });
+  Object.assign(stats, { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null, won: false });
   for (const e of enemies) e.active = false; aliveCount = 0;
   for (const list of [shots, fakes, specials, coins, particles, puddles, bolts, popups]) for (const o of list) o.life = 0;
   for (const s of specials) s.group.visible = false;
   for (const r of rings) { r.life = 0; r.mesh.visible = false; }
   for (const g of guards) { g.active = false; g.x = g.z = 0; g.root.visible = false; }
   ornaments.length = 0; freeSpots = shuffle(Array.from({ length: CONFIG.ORNAMENT.max }, (_, i) => i));
-  weapon.item = weapon.duel = weapon.saved = null; wave.duel = false; for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; } clearMarcoAttacks();
+  weapon.item = weapon.duel = weapon.saved = null; wave.duel = false; for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; } clearBossAttacks();
   Object.assign(giant, { on: false, left: 0, charge: CONFIG.GIANT.startCharge }); ally.cd = CONFIG.ALLY.firstWait; hideAlly();
   endChaos(); chaos.last = []; chaos.deck = []; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
   for (const id of ['title', 'over', 'paused', 'buy']) $(id).hidden = true;
