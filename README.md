@@ -142,7 +142,7 @@ main.js          the whole game; all settings are in CONFIG at the top
 worker.js        Cloudflare Worker proxy for AI Buy Orders
 wrangler.toml    worker settings and rate limit
 models/          the seven 3D models (.glb); Naqli Bhai reuses Sheru's
-sounds/          song clips for the big moments (.mp3)
+sounds/          song clips for the big moments (.mp3, .m4a)
 docs/            README screenshots
 ```
 
@@ -176,6 +176,6 @@ Useful settings in `CONFIG`:
 - The cutscenes are played live in the game world with scripted cameras, so there are no video files.
 - Naqli Bhai is Sheru's model with the suit dyed black in the shader.
 - Enemies, projectiles, coins and particles are pooled and instanced, so large crowds need few draw calls.
-- The jingle and sound effects are generated with WebAudio. Four song clips in `sounds/` play for Gangster Entry, giant mode, Naqli Bhai and Uncanny Santa.
+- The jingle and sound effects are generated with WebAudio. Five song clips in `sounds/` play for Gangster Entry, Giant Bhai, Sravanan, Naqli Bhai and Uncanny Santa.
 
 Built with [Three.js](https://threejs.org) and [Claude Code](https://claude.com/claude-code).

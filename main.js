@@ -60,6 +60,7 @@ const CONFIG = {
     giant: { file: 'giant_mode.mp3',     volume: 0.85 },
     santa: { file: 'santa_boss.mp3',     volume: 0.85 },
     naqli: { file: 'naqli_entry.mp3',    volume: 0.9 },
+    sravanan: { file: 'sravanan_fire.m4a', volume: 0.95, from: 73.98, length: 18 }, // from: chosen so the big hit at 76.03s falls on his landing
   },
   COINS: { magnet: 4 },
   CAMERA: { distance: 11, height: 7.8, lookAhead: 5, fov: 62, orbit: 3.2, edgePan: 0.85, mouseLook: 0.0032 },
@@ -630,15 +631,21 @@ function initAudio() {
 }
 /* ---- Song clips: Gangster Entry, giant mode and the bosses ---- */
 async function loadClip(name) {
-  const c = audio.ctx, { file, volume } = CONFIG.CLIPS[name];
+  const c = audio.ctx, { file, volume, from, length } = CONFIG.CLIPS[name];
   try {
     const res = await fetch('./sounds/' + file);
     if (!res.ok) throw new Error(String(res.status));
-    const buffer = await c.decodeAudioData(await res.arrayBuffer()), d = buffer.getChannelData(0);
+    let buffer = await c.decodeAudioData(await res.arrayBuffer());
+    if (length) { // keep only the part that is used, so a long song does not sit in memory
+      const rate = buffer.sampleRate, at = Math.min(buffer.length - 1, Math.round(from * rate)), size = Math.min(buffer.length - at, Math.round(length * rate)), part = c.createBuffer(buffer.numberOfChannels, size, rate);
+      for (let ch = 0; ch < buffer.numberOfChannels; ch++) part.copyToChannel(buffer.getChannelData(ch).subarray(at, at + size), ch);
+      buffer = part;
+    }
+    const d = buffer.getChannelData(0);
     let sum = 0, n = 0, first = -1;
     for (let i = 0; i < d.length; i += 8) { sum += d[i] * d[i]; n++; if (first < 0 && Math.abs(d[i]) > 0.015) first = i; }
     // Even out loudness between files, and skip silence at the start so the clip lands on the action.
-    audio.clips[name] = { buffer, gain: null, source: null, level: volume * clamp(0.3 / Math.sqrt(sum / n || 1), 0.3, 2.5), start: Math.max(0, first / buffer.sampleRate - 0.02) };
+    audio.clips[name] = { buffer, gain: null, source: null, level: volume * clamp(0.3 / Math.sqrt(sum / n || 1), 0.3, 2.5), start: length ? 0 : Math.max(0, first / buffer.sampleRate - 0.02) };
   } catch { console.info(`[sounds] ${file} not available, using the built-in sound`); }
 }
 function playClip(name, loop) {
@@ -656,15 +663,15 @@ function stopClip(name, fade = 0.5) {
   const t = audio.ctx.currentTime;
   clip.gain.gain.cancelScheduledValues(t); clip.gain.gain.setTargetAtTime(0, t, fade / 4); clip.source.stop(t + fade); clip.source = null;
 }
-// Decides every frame which song should be heard: the boss over Gangster Entry over giant mode over the jingle.
+// Decides every frame which song should be heard: the boss over Sravanan over Gangster Entry over giant mode over the jingle.
 function updateClips() {
   if (!audio.ctx) return;
-  const { entry, giant: big, santa, naqli } = audio.clips, live = game.state === 'play' && game.dying <= 0;
+  const { entry, giant: big, santa, naqli, sravanan } = audio.clips, live = game.state === 'play' && game.dying <= 0;
   const want = { giant: live && giant.on, santa: live && wave.boss?.type === 'santa', naqli: live && wave.boss?.type === 'naqli' };
   for (const name in want) { const clip = audio.clips[name]; if (!clip) continue; if (want[name] && !clip.source) playClip(name, true); else if (!want[name]) stopClip(name); }
-  if (!live) stopClip('entry', 0.8);
+  if (!live) { stopClip('entry', 0.8); stopClip('sravanan', 0.8); }
   const t = audio.ctx.currentTime, fadeTo = (param, value) => param.setTargetAtTime(value, t, 0.09);
-  const top = santa?.source ? santa : naqli?.source ? naqli : entry?.source ? entry : big?.source ? big : null;
+  const top = santa?.source ? santa : naqli?.source ? naqli : sravanan?.source ? sravanan : entry?.source ? entry : big?.source ? big : null;
   for (const clip of [big, santa, naqli]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
   fadeTo(audio.music.gain, top || (cut.on && cut.kind === 'ally') ? 0 : 0.42);
 }
@@ -990,7 +997,7 @@ function dash() {
 function gangsterEntry() {
   if (game.state !== 'play' || game.paused || cut.on || hero.ult < 100 || game.dying > 0) return;
   const themed = Boolean(audio.clips.entry) && !(wave.boss && audio.clips[wave.boss.type]); // never talks over a boss theme
-  if (themed) playClip('entry', false);
+  if (themed) { stopClip('sravanan', 0.3); playClip('entry', false); }
   if (!CONFIG.CINEMATICS) { entryBlast(); return; }
   if (!themed) sfx('rise');
   startFilm('entry', 'Gangster Entry', pick(ENTRY_LINES));
@@ -1119,7 +1126,8 @@ function callSravanan() {
   // Land beside Sheru, clear of the tree and inside the arena.
   let best = 1e9; for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, x = hero.x + Math.sin(a) * 6.5, z = hero.z + Math.cos(a) * 6.5, r = Math.hypot(x, z), side = Math.abs(-Math.sin(a) * Math.sin(cam.yaw) - Math.cos(a) * Math.cos(cam.yaw)), cost = Math.max(0, 9 - r) * 10 + Math.max(0, r - 21) * 6 + side * 2 + i * 0.01; if (cost < best) { best = cost; ally.x = x; ally.z = z; } }
   if (!CONFIG.CINEMATICS) { ally.y = ally.spin = 0; ally.yaw = Math.atan2(-Math.sin(cam.yaw), -Math.cos(cam.yaw)); poseAlly(); snapAlly(POSES.smash); sravananStrike(); leaveAlly(); announce(...ally.done); return; }
-  startFilm('ally', 'Mukhathala Sravanan', 'The mace has arrived'); sfx('conch');
+  startFilm('ally', 'Mukhathala Sravanan', 'The mace has arrived');
+  if (audio.clips.sravanan && !(wave.boss && audio.clips[wave.boss.type])) { stopClip('entry', 0.3); playClip('sravanan', false); } else sfx('conch'); // a boss keeps his own theme
 }
 function updateAllyFilm(dt) {
   const t = cut.t, A = ARRIVE, shot = t < A.fall ? 'call' : t < A.land ? 'fall' : t < A.rise ? 'land' : t < A.brag ? 'rise' : t < A.wind ? 'brag' : t < A.whirl ? 'wind' : t < A.leap ? 'whirl' : t < A.smash ? 'leap' : 'smash';
@@ -1172,7 +1180,7 @@ function sravananStrike() {
   ally.done = boss ? ['Mace delivered', BOSS_CARDS[boss.type].name + ' felt that one'] : ['Wave cleared', sold === 1 ? 'One guest shown out' : sold + ' guests shown out'];
 }
 function leaveAlly() { ally.mode = 'leave'; ally.t = 0; ally.y = 0; ally.spin = 0; allyRoot.visible = true; }
-function hideAlly() { ally.mode = 'off'; allyRoot.visible = false; ally.trail.length = 0; trailMesh.visible = false; setBeam(0, 0, 0); }
+function hideAlly() { stopClip('sravanan', 1.4); ally.mode = 'off'; allyRoot.visible = false; ally.trail.length = 0; trailMesh.visible = false; setBeam(0, 0, 0); }
 function updateAlly(dt) { // after the scene he shoulders the mace, nods, and goes home by beam
   if (ally.mode !== 'leave') return;
   ally.t += dt; const t = ally.t; drawTrail(false); setBeam(ally.x, ally.z, clamp((t - 1.1) * 2.5, 0, 1) * clamp((2.6 - t) * 3, 0, 1));
@@ -1225,7 +1233,7 @@ function startWave(n) {
     for (const e of enemies) if (e.active) { e.active = false; aliveCount--; burst(e.x, 1, e.z, 10, 0xffffff, 6, 0.26); } // a duel means a duel
     wave.boss = spawnEnemy(boss, Math.sin(a) * r, Math.cos(a) * r);
     if (!audio.clips[boss]) sfx('boss');
-    stopClip('entry', 0.3); // his music, his moment
+    stopClip('entry', 0.3); stopClip('sravanan', 0.3); // his music, his moment
     if (CONFIG.BOSS_INTRO) startCutscene(wave.boss, a); else { shake(0.6); startDuel(); }
   }
   else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); }
