@@ -46,10 +46,14 @@ const CONFIG = {
   MAX_ENEMIES: 60,
   // Santa comes on waves 5, 10, 15. Naqli Bhai comes naqliOn waves into each set of five: 3, 8, 13. Set naqliOn to -1 to fire him.
   WAVES: { base: 9, perWave: 5, max: 100, interval: 0.95, intervalStep: 0.07, minInterval: 0.2, hpGrowth: 0.13, hpCompound: 1.06, dmgGrowth: 0.06, speedGrowth: 0.025, bossEvery: 5, naqliOn: 3, shopTime: 10 },
-  CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3, giantWave: 2 }, // giantWave: Giant Bhai is guaranteed here, once per run
+  CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3 },
   ULT: { startCharge: 45, radius: 21, damage: 170, slowmo: 0.22, slowTime: 1.15 },
+  // Giant Bhai: charges from the same hits and sales as Gangster Entry, but slower (charge 0.5 = twice as long).
+  GIANT: { startCharge: 20, charge: 0.5, duration: 12, damage: 2, stomp: 14 },
+  // Mukhathala Sravanan: wipes out the whole wave, then rests. Times in seconds of fighting. bossCut = share of a boss's full health.
+  ALLY: { file: 'sravanan.glb', height: 4.4, firstWait: 45, cooldown: 100, bossCut: 0.25 },
   BUY: { cost: 15, costStep: 5, startCoins: 30, duration: 32, maxChars: 40 },
-  CINEMATICS: true,           // false = Gangster Entry and giant mode happen instantly
+  CINEMATICS: true,           // false = Gangster Entry, giant mode and Sravanan happen instantly
   BOSS_INTRO: true,           // false = bosses walk in without their cutscenes
   CLIPS: {                    // files in ./sounds. A missing file falls back to the built-in synth sound
     entry: { file: 'gangster_entry.mp3', volume: 1 },
@@ -366,8 +370,14 @@ function installModel(name, source, rig) {
 // The built-in cast is installed first, so the game is playable at once. Each GLB replaces its stand-in when it arrives.
 function loadAssets() {
   for (const name in CONFIG.MODELS) installModel(name, proceduralParts(name), BUILTIN_RIGS[name]);
+  buildAllyStandIn();
   if (!CONFIG.USE_GLB_MODELS) return;
   const loader = new GLTFLoader();
+  loader.loadAsync('./models/' + CONFIG.ALLY.file).then(gltf => {
+    for (const k in ALLY_JOINTS) if (!gltf.scene.getObjectByName(k)) throw new Error('bone ' + k);
+    gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; const m = o.material; if (m.map) { m.emissiveMap = m.map; m.emissive.set(0xffffff); m.emissiveIntensity = 0.34; } });
+    installAlly(gltf.scene, k => gltf.scene.getObjectByName(k));
+  }).catch(() => console.info(`[models] ${CONFIG.ALLY.file} not available, using the built-in Sravanan`));
   for (const name in CONFIG.MODELS) {
     if (CONFIG.MODELS[name].copyOf) continue;
     loader.loadAsync('./models/' + CONFIG.MODELS[name].file)
@@ -378,6 +388,35 @@ function loadAssets() {
       })
       .catch(() => console.info(`[models] ${CONFIG.MODELS[name].file} not available, using the built-in ${name}`));
   }
+}
+
+/* ---- Mukhathala Sravanan has a real skeleton. Joint positions are fractions of his height, and match the bones in sravanan.glb ---- */
+const ALLY_JOINTS = {
+  hips: [null, 0, 0.56, 0.01], spine: ['hips', 0, 0.65, 0], chest: ['spine', 0, 0.74, 0], neck: ['chest', 0, 0.845, 0.005], head: ['neck', 0, 0.885, 0.015],
+  armR: ['chest', -0.1, 0.785, -0.03], foreR: ['armR', -0.13, 0.64, -0.035], handR: ['foreR', -0.15, 0.735, 0.055], mace: ['handR', -0.142, 0.762, 0.088],
+  armL: ['chest', 0.105, 0.785, -0.01], foreL: ['armL', 0.15, 0.655, 0.035], handL: ['foreL', 0.13, 0.525, 0.112],
+  thighR: ['hips', -0.055, 0.5, 0], shinR: ['thighR', -0.082, 0.28, 0], footR: ['shinR', -0.095, 0.06, -0.03], thighL: ['hips', 0.055, 0.5, 0.01], shinL: ['thighL', 0.085, 0.28, 0.03], footL: ['shinL', 0.1, 0.06, 0.045],
+  shawl1: ['foreR', -0.14, 0.68, 0.02], shawl2: ['shawl1', -0.148, 0.56, 0.03], shawl3: ['shawl2', -0.165, 0.42, 0.045],
+};
+const MACE_REST = new THREE.Vector3(0.437, 0.256, -0.288).normalize(), MACE_HEAD = 0.345; // direction and distance from the grip to the head
+const allyRoot = new THREE.Group(), allyBody = new THREE.Group(), allyRest = {}, bones = {};
+for (const k in ALLY_JOINTS) allyRest[k] = new THREE.Vector3(...ALLY_JOINTS[k].slice(1));
+allyRoot.add(allyBody); allyRoot.visible = false; scene.add(allyRoot);
+function installAlly(object, find) { allyBody.clear(); allyBody.add(object); allyBody.scale.setScalar(CONFIG.ALLY.height); for (const k in ALLY_JOINTS) bones[k] = find(k); }
+// Low-poly stand-in on the same skeleton, used until the real model arrives or if it is missing.
+function buildAllyStandIn() {
+  const nodes = {}, root = new THREE.Group(), R = allyRest, skin = 0xb97b52, bronze = 0xb08840, red = 0x8c1524;
+  for (const k in ALLY_JOINTS) { const parent = ALLY_JOINTS[k][0]; nodes[k] = new THREE.Object3D(); nodes[k].position.copy(R[k]); if (parent) nodes[k].position.sub(R[parent]); (parent ? nodes[parent] : root).add(nodes[k]); }
+  const put = (k, list) => { const mesh = new THREE.Mesh(mergeGeometries(list).translate(-R[k].x, -R[k].y, -R[k].z), lowPoly); mesh.castShadow = true; mesh.frustumCulled = false; nodes[k].add(mesh); };
+  const limb = (a, b, r, color) => { const d = b.clone().sub(a), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()), 'YXZ'); return prim(CYL, color, (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, e.x, e.y, e.z, r, d.length(), r); };
+  put('hips', [prim(CYL, red, 0, 0.5, 0, 0, 0, 0, 0.11, 0.2, 0.09), prim(BALL, 0xffc93c, -0.03, 0.59, 0.09, 0, 0, 0, 0.045, 0.045, 0.02)]); put('spine', [prim(CYL, bronze, 0, 0.68, 0, 0, 0, 0, 0.085, 0.1, 0.07)]);
+  put('chest', [prim(BOX, bronze, 0, 0.77, 0, 0, 0, 0, 0.21, 0.14, 0.13), prim(BALL, bronze, 0.11, 0.81, 0, 0, 0, 0, 0.06, 0.035, 0.06)]);
+  put('head', [prim(CYL, skin, 0, 0.86, 0.005, 0, 0, 0, 0.032, 0.06, 0.032), prim(BALL, skin, 0, 0.92, 0.02, 0, 0, 0, 0.052, 0.062, 0.056), prim(BALL, 0x15100e, 0, 0.955, 0.005, 0, 0, 0, 0.06, 0.045, 0.062), prim(BOX, 0x15100e, 0, 0.9, 0.075, 0, 0, 0, 0.055, 0.009, 0.01), prim(BOX, 0xe0202a, 0, 0.945, 0.074, 0, 0, 0, 0.006, 0.022, 0.008)]);
+  for (const s of ['R', 'L']) { put('arm' + s, [limb(R['arm' + s], R['fore' + s], 0.032, skin)]); put('fore' + s, [limb(R['fore' + s], R['hand' + s], 0.028, bronze)]); put('hand' + s, [prim(BALL, skin, R['hand' + s].x, R['hand' + s].y, R['hand' + s].z + 0.015, 0, 0, 0, 0.028, 0.032, 0.028)]); put('thigh' + s, [limb(R['thigh' + s], R['shin' + s], 0.07, red)]); put('shin' + s, [limb(R['shin' + s], R['foot' + s], 0.036, bronze)]); put('foot' + s, [prim(BOX, 0x4a2c1c, R['foot' + s].x, 0.02, R['foot' + s].z + 0.03, 0, 0, 0, 0.06, 0.04, 0.14)]); }
+  const at = t => R.mace.clone().addScaledVector(MACE_REST, t), knob = at(MACE_HEAD), tip = at(MACE_HEAD + 0.1);
+  put('mace', [limb(at(-0.07), at(MACE_HEAD), 0.014, bronze), prim(BALL, 0xc79a4a, knob.x, knob.y, knob.z, 0, 0, 0, 0.08, 0.08, 0.08), limb(knob, tip, 0.018, 0xffc93c)]);
+  put('shawl1', [limb(R.shawl1, R.shawl2, 0.03, red)]); put('shawl2', [limb(R.shawl2, R.shawl3, 0.036, red)]); put('shawl3', [limb(R.shawl3, new THREE.Vector3(-0.18, 0.29, 0.06), 0.042, red)]);
+  installAlly(root, k => nodes[k]);
 }
 
 /* ---- Ornaments: spots are found by shooting rays at whatever tree is installed ---- */
@@ -533,11 +572,13 @@ function bindInput() {
     if (cut.on && e.code === 'Enter') endCutscene();
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Space') dash();
     else if (e.code === 'KeyQ') gangsterEntry();
+    else if (e.code === 'KeyG') goGiant();
+    else if (e.code === 'KeyF') callSravanan();
     else if (e.code === 'KeyB') { e.preventDefault(); openBuy(); }
     else if (e.code === 'KeyL') { if (input.locked) document.exitPointerLock(); else renderer.domElement.requestPointerLock(); }
     else if (e.code.startsWith('Digit')) choosePower(+e.code.slice(5) - 1);
   });
-  addEventListener('pointerdown', e => { if (cut.on && (cut.boss || cut.foe) && !game.paused && cut.t > 0.8 && !e.target.closest('button')) endCutscene(); });
+  addEventListener('pointerdown', e => { if (cut.on && (cut.boss || cut.foe || cut.kind === 'ally') && !game.paused && cut.t > 0.8 && !e.target.closest('button')) endCutscene(); });
   addEventListener('keyup', e => input.keys.delete(e.code));
   addEventListener('blur', () => { input.keys.clear(); if (game.state === 'play' && $('buy').hidden) setPaused(true); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && game.state === 'play' && $('buy').hidden) setPaused(true); });
@@ -552,7 +593,7 @@ function bindInput() {
   $('start').onclick = $('again').onclick = startGame;
   $('resume').onclick = () => setPaused(false);
   $('mute').onclick = toggleMute;
-  $('ultSlot').onclick = gangsterEntry; $('buySlot').onclick = openBuy;
+  $('ultSlot').onclick = gangsterEntry; $('giantSlot').onclick = goGiant; $('allySlot').onclick = callSravanan; $('buySlot').onclick = openBuy;
   addEventListener('resize', resize);
   if (isTouch) {
     input.touch = true; document.body.classList.add('touch');
@@ -569,7 +610,7 @@ function bindInput() {
     area.addEventListener('pointermove', e => { if (area.hasPointerCapture(e.pointerId)) move(e); });
     area.addEventListener('pointerup', end); area.addEventListener('pointercancel', end);
     $('tPause').onclick = () => setPaused(true); $('skip').textContent = 'Tap to skip';
-    $('tDash').addEventListener('pointerdown', dash); $('tUlt').addEventListener('pointerdown', gangsterEntry); $('tBuy').onclick = openBuy;
+    $('tDash').addEventListener('pointerdown', dash); $('tUlt').addEventListener('pointerdown', gangsterEntry); $('tGiant').addEventListener('pointerdown', goGiant); $('tAlly').addEventListener('pointerdown', callSravanan); $('tBuy').onclick = openBuy;
   }
 }
 
@@ -618,14 +659,14 @@ function stopClip(name, fade = 0.5) {
 // Decides every frame which song should be heard: the boss over Gangster Entry over giant mode over the jingle.
 function updateClips() {
   if (!audio.ctx) return;
-  const { entry, giant, santa, naqli } = audio.clips, live = game.state === 'play' && game.dying <= 0;
-  const want = { giant: live && chaos.on.giant, santa: live && wave.boss?.type === 'santa', naqli: live && wave.boss?.type === 'naqli' };
+  const { entry, giant: big, santa, naqli } = audio.clips, live = game.state === 'play' && game.dying <= 0;
+  const want = { giant: live && giant.on, santa: live && wave.boss?.type === 'santa', naqli: live && wave.boss?.type === 'naqli' };
   for (const name in want) { const clip = audio.clips[name]; if (!clip) continue; if (want[name] && !clip.source) playClip(name, true); else if (!want[name]) stopClip(name); }
   if (!live) stopClip('entry', 0.8);
   const t = audio.ctx.currentTime, fadeTo = (param, value) => param.setTargetAtTime(value, t, 0.09);
-  const top = santa?.source ? santa : naqli?.source ? naqli : entry?.source ? entry : giant?.source ? giant : null;
-  for (const clip of [giant, santa, naqli]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
-  fadeTo(audio.music.gain, top ? 0 : 0.42);
+  const top = santa?.source ? santa : naqli?.source ? naqli : entry?.source ? entry : big?.source ? big : null;
+  for (const clip of [big, santa, naqli]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
+  fadeTo(audio.music.gain, top || (cut.on && cut.kind === 'ally') ? 0 : 0.42);
 }
 // Freezes every sound in place while the game is paused, so songs carry on where they stopped.
 function holdAudio(on) { if (audio.ctx) { if (on) audio.ctx.suspend(); else audio.ctx.resume(); } }
@@ -653,6 +694,8 @@ const SFX = {
   rise: t => { tone(48, t, 1.5, 'sawtooth', 0.22, 330); tone(96, t, 1.5, 'square', 0.07, 660); hiss(t, 1.5, 0.16, 900, 'highpass'); },
   grow: t => { tone(70, t, 0.5, 'sawtooth', 0.35, 210); tone(140, t, 0.4, 'sine', 0.7, 30); hiss(t, 0.35, 0.45, 420, 'lowpass'); },
   shrink: t => { tone(620, t, 0.55, 'triangle', 0.25, 70); hiss(t, 0.5, 0.2, 1400); },
+  conch: t => { for (const [f, v] of [[233, 0.2], [349, 0.09], [466, 0.05]]) { tone(f * 0.94, t, 0.4, 'triangle', v, f); tone(f, t + 0.36, 1.1, 'triangle', v * 1.2, f * 1.015); } },
+  chenda: t => { [0, 0.09, 0.18, 0.24, 0.3, 0.42, 0.48, 0.54, 0.6].forEach((d, i) => { tone(i % 3 ? 330 : 190, t + d, 0.07, 'triangle', i % 3 ? 0.22 : 0.4, i % 3 ? 210 : 90); hiss(t + d, 0.045, i % 3 ? 0.2 : 0.32, 2600); }); },
   boss: t => { [98, 92.5, 73.4].forEach((f, i) => { tone(f, t + i * 0.34, 0.7, 'sawtooth', 0.34); tone(f * 1.414, t + i * 0.34, 0.7, 'square', 0.1); }); },
   chaos: t => { [523, 415, 659, 494, 784].forEach((f, i) => tone(f, t + i * 0.07, 0.14, 'square', 0.12)); },
   freeze: t => { [1568, 2093, 2637].forEach((f, i) => tone(f, t + i * 0.04, 0.3, 'sine', 0.09)); },
@@ -817,6 +860,11 @@ function spawnEnemy(type, x, z) {
   return e;
 }
 let crowd = false; // true while Gangster Entry hits everybody at once
+const giant = { on: false, left: 0, charge: 0 };
+function charge(points) {
+  if (crowd) return; // Gangster Entry and Sravanan do not pay for the next one
+  hero.ult = Math.min(100, hero.ult + points); if (!giant.on) giant.charge = Math.min(100, giant.charge + points * CONFIG.GIANT.charge);
+}
 const scoreMult = () => chaos.active.length > 1 ? CONFIG.CHAOS.stackMult : chaos.on.surge ? CONFIG.CHAOS.surgeMult : 1;
 const midY = e => e.y + (e.type === 'santa' ? 3.4 : e.type === 'naqli' ? 2.1 : e.type === 'gift' ? 0.7 : 1.3);
 function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
@@ -828,7 +876,7 @@ function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
   if (knock > 9 && resist > 0.1) e.vy = Math.max(e.vy, knock * 0.45 * resist);
   if (!crowd || e.def.boss) popup(e.x, midY(e) + 1.1, e.z, NUMBERS[clamp(Math.round(dmg), 1, 999)], color, dmg > 45 ? 34 : 21);
   burst(e.x, midY(e), e.z, dmg > 45 ? 7 : 3, e.type === 'snowman' ? 0xffffff : e.type === 'reindeer' ? 0xe8602a : 0xffd23c, 5, 0.16);
-  hero.ult = Math.min(100, hero.ult + dmg * 0.012);
+  charge(dmg * 0.012);
   sfx('hit');
   if (dmg > 45) { hitstop(0.035); shake(0.14); }
   if (e.def.boss) { // every fifth of his health shakes some coins loose, and coins heal Sheru
@@ -842,7 +890,7 @@ function killEnemy(e) {
   if (!e.active) return;
   e.active = false; aliveCount--;
   const d = e.def, gain = d.score * scoreMult();
-  game.score += gain; hero.ult = Math.min(100, hero.ult + d.ult);
+  game.score += gain; charge(d.ult);
   if (e.type === 'gift') { explodeGift(e, true); return; }
   stats.kills++;
   if (!crowd || d.boss || Math.random() < 0.45) popup(e.x, midY(e) + 1.9, e.z, Math.random() < 0.4 ? pick(SOLD) : '+' + gain, '#ffc93c', d.boss ? 56 : 25);
@@ -947,6 +995,16 @@ function gangsterEntry() {
   if (!themed) sfx('rise');
   startFilm('entry', 'Gangster Entry', pick(ENTRY_LINES));
 }
+function goGiant() {
+  if (game.state !== 'play' || game.paused || cut.on || giant.on || giant.charge < 100 || game.dying > 0) return;
+  giant.on = true; giant.charge = 0; giant.left = CONFIG.GIANT.duration;
+  if (CONFIG.CINEMATICS) startFilm('giant', 'Giant Bhai', 'Double size, double damage'); else { giantStomp(); announce('Giant Bhai', 'Double size, double damage'); }
+}
+function updateGiant(dt) { if (giant.on && wave.phase === 'fight' && (giant.left -= dt) <= 0) endGiant(); }
+function endGiant() {
+  if (!giant.on) return;
+  giant.on = false; giant.left = 0; sfx('shrink'); burst(hero.x, 3, hero.z, 36, 0xfff0c4, 8, 0.4, 4); // pffft
+}
 const ENTRY_LINES = ['Make way. He is paying.', 'Everybody look expensive', 'Cash only. No survivors.', 'Bhai has entered the chat'];
 function entryBlast() {
   const before = stats.kills, hp = wave.boss?.hp;
@@ -960,6 +1018,166 @@ function entryBlast() {
   hero.ult = 0; // spent last, so its own kills do not refill it
   const sold = stats.kills - before;
   if (wave.boss) announce('Paid in full', `${BOSS_CARDS[wave.boss.type].name} felt ${Math.round(hp - wave.boss.hp)} of that`); else if (sold) announce('Paid in full', sold === 1 ? 'One deal closed' : sold + ' deals closed'); else announce('Paid in full', 'Everybody saw that');
+}
+
+/* ---- Mukhathala Sravanan: movement ----
+   Every joint chases its target on a spring, softer towards the ends, so weight travels down the arm into the mace. Arms and legs are solved
+   from hand and foot targets, and the shawl is simulated cloth. All positions are fractions of his height, facing +Z. */
+const POSE_KEYS = ['hips', 'hipR', 'spine', 'chest', 'head', 'wr', 'wl', 'mace', 'pr', 'pl', 'fr', 'fl'];
+const POSES = {
+  stand:    { hips: [0, 0, 0], hipR: [0, 0, 0], spine: [0, 0, 0], chest: [-0.04, 0, 0], head: [0, 0, 0], wr: [-0.15, 0.735, 0.055], wl: [0.17, 0.5, 0.07], mace: [0.748, 0.438, -0.493], pr: [-0.7, -0.7, -0.6], pl: [0.8, 0, -0.7], fr: [-0.095, 0.06, -0.03], fl: [0.1, 0.06, 0.045] },
+  dive:     { hips: [0, 0.02, 0], spine: [0.1, 0, 0], chest: [-0.25, 0, 0], head: [0.4, 0, 0], wr: [-0.1, 1.02, 0.02], wl: [0.26, 0.86, -0.06], mace: [0.1, 0.55, -0.83], fr: [-0.08, 0.2, -0.16], fl: [0.09, 0.27, 0.07] },
+  kneel:    { hips: [0, -0.23, 0], hipR: [0.2, 0, 0], spine: [0.28, 0, 0], chest: [0.3, -0.2, 0], head: [0.25, 0.1, 0], wr: [-0.13, 0.42, 0.2], wl: [0.33, 0.52, -0.14], mace: [-0.1, -0.62, 0.78], fr: [-0.11, 0.07, -0.21], fl: [0.12, 0.06, 0.15] },
+  low:      { chest: [-0.12, 0.12, 0], head: [-0.05, -0.05, 0], wr: [-0.24, 0.56, 0.1], wl: [0.2, 0.5, 0.05], mace: [-0.35, -0.72, 0.6] },
+  twirl:    { chest: [-0.1, 0.22, 0], head: [0, -0.18, 0], wr: [-0.27, 0.68, 0.15], wl: [0.2, 0.53, 0.02], mace: [-0.25, 0, 0.97] },
+  moustache:{ chest: [-0.12, -0.12, 0.03], head: [-0.02, 0.2, -0.08], wl: [0.075, 0.8, 0.165], pl: [0.35, -1, -0.1] },
+  wind:     { hips: [0, -0.06, -0.02], hipR: [0, -0.35, 0], spine: [0.1, -0.35, 0], chest: [0.05, -0.55, 0], head: [0, 0.75, 0], wr: [-0.25, 0.74, -0.16], wl: [0.12, 0.68, 0.2], mace: [-0.5, 0.35, -0.8], fr: [-0.15, 0.06, -0.08], fl: [0.15, 0.06, 0.08] },
+  whirl:    { hips: [0, -0.06, 0], spine: [0.06, 0, 0.06], chest: [0, 0.3, 0.1], head: [0.05, -0.3, 0], wr: [-0.36, 0.72, 0.06], wl: [0.32, 0.7, -0.1], mace: [-0.98, 0.08, 0.16], fr: [-0.13, 0.06, 0], fl: [0.13, 0.06, 0.02] },
+  overhead: { hips: [0, 0.03, 0], spine: [-0.12, 0, 0], chest: [-0.35, 0, 0], head: [0.35, 0, 0], wr: [-0.07, 1.03, -0.03], wl: [0.05, 0.99, -0.02], mace: [0, 0.25, -0.97], pl: [0.9, 0.1, 0.2], fr: [-0.09, 0.17, -0.18], fl: [0.1, 0.22, 0.04] },
+  smash:    { hips: [0, -0.2, 0.02], hipR: [0.25, 0, 0], spine: [0.35, 0, 0], chest: [0.4, 0, 0], head: [-0.15, 0, 0], wr: [-0.05, 0.42, 0.27], wl: [0.04, 0.45, 0.25], mace: [0, -0.52, 0.86], pl: [0.9, -0.2, 0.1], fr: [-0.14, 0.06, -0.12], fl: [0.14, 0.06, 0.14] },
+};
+const SPRING = { hips: [190, 0.85], hipR: [150, 0.9], spine: [130, 0.8], chest: [120, 0.75], head: [90, 0.8], wr: [170, 0.72], wl: [95, 0.7], mace: [120, 0.5], pr: [60, 1], pl: [60, 1], fr: [230, 0.95], fl: [230, 0.95] }; // stiffness, damping
+const ally = { mode: 'off', t: 0, x: 0, z: 0, y: 0, yaw: 0, spin: 0, cd: 0, twirl: 0, cur: {}, vel: {}, cloth: Array.from({ length: 3 }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3() })), head: new THREE.Vector3(), trail: [], glow: 0 };
+for (const k of POSE_KEYS) { ally.cur[k] = [...POSES.stand[k]]; ally.vel[k] = [0, 0, 0]; }
+const jointQ = {}, jointP = {}; for (const k in ALLY_JOINTS) { jointQ[k] = new THREE.Quaternion(); jointP[k] = new THREE.Vector3(); }
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3(), _q2 = new THREE.Quaternion(), CLOTH = [0.12, 0.141, 0.135], WHIRL = new THREE.Vector3();
+const euler = (q, r) => q.setFromEuler(_e.set(r[0], r[1], r[2]));
+function setJoint(k, q) { const parent = ALLY_JOINTS[k][0]; jointQ[k].copy(q); bones[k].quaternion.copy(q); if (parent) bones[k].quaternion.premultiply(_q2.copy(jointQ[parent]).invert()); }
+function placeJoint(k) { const parent = ALLY_JOINTS[k][0]; jointP[k].copy(allyRest[k]).sub(allyRest[parent]).applyQuaternion(jointQ[parent]).add(jointP[parent]); }
+function aim(k, from, to, direction) { // turn a joint so its child points along direction, without extra twist
+  const parent = jointQ[ALLY_JOINTS[k][0]]; _n.copy(allyRest[to]).sub(allyRest[from]).normalize().applyQuaternion(parent); _q.setFromUnitVectors(_n, direction).multiply(parent); setJoint(k, _q);
+}
+function solveLimb(upper, lower, end, target, pole) { // two-bone reach
+  placeJoint(upper); const l1 = allyRest[upper].distanceTo(allyRest[lower]), l2 = allyRest[lower].distanceTo(allyRest[end]);
+  _a.fromArray(target).sub(jointP[upper]); const d = clamp(_a.length(), Math.abs(l1 - l2) + 0.004, l1 + l2 - 0.002); _a.normalize();
+  const along = (l1 * l1 + d * d - l2 * l2) / (2 * d), out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  _b.fromArray(pole).addScaledVector(_a, -_b.dot(_a)).normalize(); jointP[lower].copy(jointP[upper]).addScaledVector(_a, along).addScaledVector(_b, out); jointP[end].copy(jointP[upper]).addScaledVector(_a, d);
+  aim(upper, upper, lower, _d.copy(jointP[lower]).sub(jointP[upper]).normalize()); aim(lower, lower, end, _d.copy(jointP[end]).sub(jointP[lower]).normalize());
+}
+function snapAlly(pose) { for (const k of POSE_KEYS) { const to = pose[k] || POSES.stand[k]; for (let i = 0; i < 3; i++) { ally.cur[k][i] = to[i]; ally.vel[k][i] = 0; } } ally.trail.length = 0; poseAlly(); for (let i = 0; i < 3; i++) { ally.cloth[i].p.copy(jointP.shawl1).multiplyScalar(CONFIG.ALLY.height); ally.cloth[i].p.y -= (i + 1) * 0.5; allyRoot.localToWorld(ally.cloth[i].p); ally.cloth[i].v.set(0, 0, 0); } }
+function moveAlly(pose, dt, force = 1) {
+  const steps = Math.max(1, Math.ceil(dt / 0.008)), h = dt / steps, c = ally.cur, v = ally.vel;
+  for (let n = 0; n < steps; n++) for (const k of POSE_KEYS) {
+    const to = pose[k] || POSES.stand[k], stiff = SPRING[k][0] * force, drag = 2 * Math.sqrt(stiff) * SPRING[k][1];
+    for (let i = 0; i < 3; i++) { v[k][i] += ((to[i] - c[k][i]) * stiff - v[k][i] * drag) * h; c[k][i] += v[k][i] * h; }
+  }
+  poseAlly(); swingCloth(dt);
+}
+function poseAlly() {
+  const c = ally.cur, breathe = Math.sin(game.real * 2.1) * 0.012;
+  allyRoot.position.set(ally.x, ally.y, ally.z); allyRoot.rotation.set(0, ally.yaw + ally.spin, 0); allyRoot.updateMatrixWorld(true);
+  jointP.hips.copy(allyRest.hips); jointP.hips.x += c.hips[0]; jointP.hips.y += c.hips[1]; jointP.hips.z += c.hips[2]; bones.hips.position.copy(jointP.hips); setJoint('hips', euler(_q, c.hipR));
+  for (const [k, r] of [['spine', c.spine], ['chest', c.chest], ['neck', c.head], ['head', c.head]]) { placeJoint(k); euler(_q, k === 'chest' ? [r[0] - breathe, r[1], r[2]] : k === 'neck' || k === 'head' ? [r[0] * 0.5, r[1] * 0.5, r[2] * 0.5] : r).premultiply(jointQ[ALLY_JOINTS[k][0]]); setJoint(k, _q); }
+  solveLimb('armR', 'foreR', 'handR', c.wr, c.pr); solveLimb('armL', 'foreL', 'handL', c.wl, c.pl);
+  // The fist follows the mace, and the mace is a fixed part of the fist.
+  _d.fromArray(c.mace).normalize(); _n.copy(MACE_REST).applyQuaternion(jointQ.foreR); _q.setFromUnitVectors(_n, _d).multiply(jointQ.foreR); setJoint('handR', _q); placeJoint('mace');
+  ally.head.copy(jointP.mace).addScaledVector(_d, MACE_HEAD).multiplyScalar(CONFIG.ALLY.height); allyRoot.localToWorld(ally.head);
+  setJoint('handL', _q.copy(jointQ.foreL));
+  solveLimb('thighR', 'shinR', 'footR', c.fr, [-0.35, 0, 1]); solveLimb('thighL', 'shinL', 'footL', c.fl, [0.35, 0, 1]);
+  setJoint('footR', euler(_q, [clamp((c.fr[1] - 0.06) * 4, 0, 0.9), 0, 0])); setJoint('footL', euler(_q, [clamp((c.fl[1] - 0.06) * 4, 0, 0.9), 0, 0]));
+}
+function swingCloth(dt) { // three weighted points hanging from the forearm, kept outside his body
+  const H = CONFIG.ALLY.height, steps = Math.max(1, Math.ceil(dt / 0.01)), h = dt / steps; placeJoint('shawl1');
+  const anchor = allyRoot.localToWorld(_a.copy(jointP.shawl1).multiplyScalar(H));
+  for (let n = 0; n < steps; n++) { let up = anchor; for (let i = 0; i < 3; i++) {
+    const q = ally.cloth[i], w = game.real * 3 + i; q.v.y -= 15 * h; q.v.x += Math.sin(w) * 1.6 * h; q.v.z += Math.cos(w * 0.8) * 1.6 * h; q.v.multiplyScalar(1 - 1.7 * h); _b.copy(q.p); q.p.addScaledVector(q.v, h);
+    const bx = q.p.x - ally.x, bz = q.p.z - ally.z, r = Math.hypot(bx, bz), min = 0.15 * H; if (r < min && q.p.y < ally.y + 0.8 * H) { q.p.x = ally.x + bx / (r || 1) * min; q.p.z = ally.z + bz / (r || 1) * min; }
+    if (q.p.y < 0.08) q.p.y = 0.08;
+    q.p.sub(up).setLength(CLOTH[i] * H).add(up); q.v.copy(q.p).sub(_b).divideScalar(h).clampLength(0, 26); up = q.p;
+  } }
+  let from = anchor; _q2.setFromAxisAngle(_n.set(0, 1, 0), -(ally.yaw + ally.spin));
+  const dirs = ally.cloth.map(q => { const d = q.p.clone().sub(from).normalize().applyQuaternion(_q2); from = q.p; return d; });
+  aim('shawl1', 'shawl1', 'shawl2', dirs[0]); aim('shawl2', 'shawl2', 'shawl3', dirs[1]);
+  _n.set(-0.015, -0.13, 0.015).normalize().applyQuaternion(jointQ.shawl2); setJoint('shawl3', _q.setFromUnitVectors(_n, dirs[2]).multiply(jointQ.shawl2));
+}
+/* Golden ribbon behind the mace head, and the beam he travels in */
+const TRAIL = 26, trailGeo = new THREE.BufferGeometry(); trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL * 6), 3)); trailGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TRAIL * 6), 3));
+trailGeo.setIndex(Array.from({ length: TRAIL - 1 }, (_, i) => [i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2]).flat());
+const glowing = extra => new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, ...extra });
+const trailMesh = new THREE.Mesh(trailGeo, glowing({ vertexColors: true })), beamMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 60, 28, 1, true).translate(0, 30, 0), new THREE.ShaderMaterial({ // soft at the edges, streaky inside
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide, uniforms: { power: { value: 0 }, t: flexTime },
+    vertexShader: 'varying vec3 vN, vV; varying vec2 vP; void main() { vP = vec2(atan(position.x, position.z), position.y); vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: 'uniform float power, t; varying vec3 vN, vV; varying vec2 vP; void main() { float core = pow(abs(dot(normalize(vN.xz), normalize(vV.xz))), 3.); float streak = .72 + .28 * sin(vP.x * 9. + vP.y * .35 + t * 14.); gl_FragColor = vec4(vec3(1., .66, .22) * core * streak * power, 1.); }' }));
+trailMesh.frustumCulled = beamMesh.frustumCulled = false; trailMesh.visible = beamMesh.visible = false; scene.add(trailMesh, beamMesh);
+function drawTrail(on) {
+  const t = ally.trail, H = CONFIG.ALLY.height, pos = trailGeo.attributes.position.array, col = trailGeo.attributes.color.array;
+  if (on) { const grip = allyRoot.localToWorld(_a.copy(jointP.mace).multiplyScalar(H)), last = t[0]; if (!last || last.distanceToSquared(ally.head) > 0.01) { t.unshift(ally.head.clone().lerp(grip, -0.12)); t[0].inner = ally.head.clone().lerp(grip, 0.45); } } else if (t.length) t.pop();
+  if (t.length > TRAIL) t.length = TRAIL;
+  trailMesh.visible = t.length > 2; if (!trailMesh.visible) return;
+  for (let i = 0; i < TRAIL; i++) { const p = t[Math.min(i, t.length - 1)], k = Math.max(0, 1 - i / (t.length - 1)) ** 1.6; p.toArray(pos, i * 6); p.inner.toArray(pos, i * 6 + 3); col.set([k, k * 0.62, k * 0.12, k * 0.35, k * 0.12, 0], i * 6); }
+  trailGeo.attributes.position.needsUpdate = trailGeo.attributes.color.needsUpdate = true;
+}
+function setBeam(x, z, strength) { beamMesh.visible = strength > 0.01; if (beamMesh.visible) { beamMesh.position.set(x, 0, z); beamMesh.scale.set(0.5 + strength * 1.7, 1, 0.5 + strength * 1.7); beamMesh.material.uniforms.power.value = strength * 0.5; } }
+
+/* ---- Mukhathala Sravanan: the ability ---- */
+const ARRIVE = { call: 0, fall: 1.5, land: 2.05, rise: 3.0, brag: 4.3, wind: 5.5, whirl: 5.95, leap: 7.05, smash: 7.55, end: 9.1 };
+const CALLS = ['Sravana. They are touching my tree.', 'One phone call. That is all.', 'Send Sravanan. And the mace.', 'You had your chance. Sravana!'];
+const BRAGS = ['Who is troubling my friend?', 'Mukhathala sends its regards.', 'I brought the small one today.', 'Hold my shawl.'];
+function callSravanan() {
+  if (game.state !== 'play' || game.paused || cut.on || ally.cd > 0 || game.dying > 0 || wave.phase !== 'fight' || !(aliveCount + wave.queue.length)) return;
+  ally.cd = CONFIG.ALLY.cooldown;
+  // Land beside Sheru, clear of the tree and inside the arena.
+  let best = 1e9; for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, x = hero.x + Math.sin(a) * 6.5, z = hero.z + Math.cos(a) * 6.5, r = Math.hypot(x, z), side = Math.abs(-Math.sin(a) * Math.sin(cam.yaw) - Math.cos(a) * Math.cos(cam.yaw)), cost = Math.max(0, 9 - r) * 10 + Math.max(0, r - 21) * 6 + side * 2 + i * 0.01; if (cost < best) { best = cost; ally.x = x; ally.z = z; } }
+  if (!CONFIG.CINEMATICS) { ally.y = ally.spin = 0; ally.yaw = Math.atan2(-Math.sin(cam.yaw), -Math.cos(cam.yaw)); poseAlly(); snapAlly(POSES.smash); sravananStrike(); leaveAlly(); announce(...ally.done); return; }
+  startFilm('ally', 'Mukhathala Sravanan', 'The mace has arrived'); sfx('conch');
+}
+function updateAllyFilm(dt) {
+  const t = cut.t, A = ARRIVE, shot = t < A.fall ? 'call' : t < A.land ? 'fall' : t < A.rise ? 'land' : t < A.brag ? 'rise' : t < A.wind ? 'brag' : t < A.whirl ? 'wind' : t < A.leap ? 'whirl' : t < A.smash ? 'leap' : 'smash';
+  if (t >= A.end) { endCutscene(); return; }
+  if (shot !== cut.shot) {
+    cut.shot = shot;
+    if (shot === 'call') $('caption').textContent = 'Sheru Bhai: "' + pick(CALLS) + '"';
+    if (shot === 'fall') { $('caption').textContent = ''; allyRoot.visible = true; ally.mode = 'film'; ally.y = 34; ally.spin = 0; ally.yaw = Math.atan2(cut.dx, cut.dz); poseAlly(); snapAlly(POSES.dive); sfx('rise'); }
+    if (shot === 'land') { ally.y = 0; shake(1); ui.flash = 0.7; sfx('boom', 0); sfx('chenda', 0); ring(ally.x, ally.z, 15, 0xffc21a, 0.9); ring(ally.x, ally.z, 9, 0xffffff, 0.6); burst(ally.x, 0.3, ally.z, 90, 0xffffff, 17, 0.42); burst(ally.x, 0.5, ally.z, 40, 0xffb52e, 14, 0.28); for (let i = 0; i < 9; i++) { const a = i / 9 * TAU; lightning(ally.x, 0.2, ally.z, ally.x + Math.sin(a) * 7, 0.15, ally.z + Math.cos(a) * 7); } }
+    if (shot === 'rise') sfx('chenda', 0);
+    if (shot === 'brag') { $('bossCard').hidden = false; $('caption').textContent = 'Mukhathala Sravanan: "' + pick(BRAGS) + '"'; }
+    if (shot === 'wind') { $('bossCard').hidden = true; $('caption').textContent = ''; sfx('rise', 0); }
+    if (shot === 'whirl') { sfx('chenda', 0); shake(0.4); }
+    if (shot === 'smash') { ally.y = 0; cut.landed = true; sravananStrike(); }
+  }
+  // Sheru makes the call, then enjoys the show.
+  const calling = shot === 'call' ? Math.sin(Math.min(1, t / 0.7) * Math.PI / 2) * 0.95 : 0; poseSheru(0, calling, shot === 'call' ? -0.22 : -0.04, shot === 'call' ? 0 : clamp(angleDelta(hero.yaw, Math.atan2(ally.x - hero.x, ally.z - hero.z)), -0.9, 0.9), 0);
+  setBeam(ally.x, ally.z, shot === 'call' ? clamp((t - 0.7) / 0.8, 0, 1) * 0.7 : t < A.land + 0.5 ? 1 : Math.max(0, 1 - (t - A.land - 0.5) * 2.2));
+  if (shot === 'call') { if (Math.random() < dt * 50) burst(ally.x + rand(-1.5, 1.5), 0.2, ally.z + rand(-1.5, 1.5), 1, 0xffb52e, 1, 0.14, -10); return; }
+  let pose = POSES.dive, force = 1;
+  if (shot === 'fall') { const k = (t - A.fall) / (A.land - A.fall); ally.y = 34 * (1 - k * k); }
+  else if (shot === 'land') { pose = POSES.kneel; force = t < A.land + 0.12 ? 5 : 1.4; }
+  else if (shot === 'rise') { // stands up slowly, then rolls the mace twice around his wrist
+    const k = clamp((t - A.rise - 0.4) / 0.85, 0, 1), turn = -0.9 + (1 - (1 - k) ** 2) * TAU * 2;
+    if (k > 0) { pose = POSES.twirl; WHIRL.set(-0.28, Math.sin(turn), Math.cos(turn)); pose.mace = [WHIRL.x, WHIRL.y, WHIRL.z]; force = 2.6; } else { pose = POSES.low; force = 0.42; }
+  } else if (shot === 'brag') { pose = POSES.moustache; force = 0.8; }
+  else if (shot === 'wind') pose = POSES.wind;
+  else if (shot === 'whirl') { const k = (t - A.whirl) / (A.leap - A.whirl); pose = POSES.whirl; force = 1.5; ally.spin = -TAU * 3 * (k * k * (3 - 2 * k)); liftCrowd(k, dt); if (Math.random() < dt * 90) { const a = rand(TAU), r = rand(3, 10); burst(ally.x + Math.sin(a) * r, rand(0.2, 3), ally.z + Math.cos(a) * r, 1, pick([0xffb52e, 0xffffff]), 5, 0.22, -4); } }
+  else if (shot === 'leap') { const k = (t - A.leap) / (A.smash - A.leap); ally.spin = 0; ally.y = Math.sin(k * Math.PI) * 5.2; pose = k < 0.6 ? POSES.overhead : POSES.smash; force = k < 0.6 ? 2.4 : 3.6; liftCrowd(1, dt); }
+  else { pose = POSES.smash; force = 2.2; }
+  moveAlly(pose, dt, force);
+  drawTrail(shot === 'fall' || shot === 'whirl' || shot === 'leap' || (shot === 'rise' && t > A.rise + 0.5) || shot === 'wind');
+}
+function liftCrowd(k, dt) { for (const e of enemies) if (e.active && !e.def.boss) { e.y = damp(e.y, k * (1.4 + (e.uid % 5) * 0.55), 4, dt); e.yaw += dt * 9 * k; e.run = 1; } } // caught in the wind
+// Buys the whole wave at once, including everyone still queueing at the gates. A boss loses a quarter of his health instead.
+function sravananStrike() {
+  let sold = 0; const boss = wave.boss;
+  shake(1); ui.flash = 1; sfx('boom', 0); sfx('chenda', 0);
+  for (let i = 0; i < 5; i++) ring(ally.x, ally.z, 44 - i * 7, i % 2 ? 0xffffff : 0xffb52e, 1.15 - i * 0.12, 0.2 + i * 0.35);
+  for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; lightning(ally.x, 0.6, ally.z, ally.x + Math.sin(a) * 15, 0.3, ally.z + Math.cos(a) * 15); }
+  burst(ally.x, 0.4, ally.z, 110, 0xffffff, 22, 0.45); burst(ally.x, 0.8, ally.z, 70, 0xffb52e, 24, 0.34);
+  crowd = true;
+  if (boss) { const cut4 = boss.maxHp * CONFIG.ALLY.bossCut; for (const e of enemies) if (e.active && !e.def.boss) killEnemy(e); damageEnemy(boss, cut4, Math.sin(boss.yaw + Math.PI), Math.cos(boss.yaw + Math.PI), 30, '#ffb52e'); }
+  else {
+    for (const e of enemies) if (e.active) { const dx = e.x - ally.x, dz = e.z - ally.z, l = Math.hypot(dx, dz) || 1; burst(e.x, midY(e), e.z, 4, 0xffb52e, 9, 0.2); damageEnemy(e, e.hp + 1, dx / l, dz / l, 0); sold++; }
+    for (const type of wave.queue) { const d = CONFIG.ENEMIES[type], a = pick(wave.gates) + rand(-0.2, 0.2); game.score += d.score * scoreMult(); game.coins += d.coins; stats.kills++; sold++; hangOrnament({ type, def: d, x: Math.sin(a) * 33, y: rand(0, 3), z: Math.cos(a) * 33 }); }
+    wave.queue.length = 0;
+  }
+  crowd = false;
+  ally.done = boss ? ['Mace delivered', BOSS_CARDS[boss.type].name + ' felt that one'] : ['Wave cleared', sold === 1 ? 'One guest shown out' : sold + ' guests shown out'];
+}
+function leaveAlly() { ally.mode = 'leave'; ally.t = 0; ally.y = 0; ally.spin = 0; allyRoot.visible = true; }
+function hideAlly() { ally.mode = 'off'; allyRoot.visible = false; ally.trail.length = 0; trailMesh.visible = false; setBeam(0, 0, 0); }
+function updateAlly(dt) { // after the scene he shoulders the mace, nods, and goes home by beam
+  if (ally.mode !== 'leave') return;
+  ally.t += dt; const t = ally.t; drawTrail(false); setBeam(ally.x, ally.z, clamp((t - 1.1) * 2.5, 0, 1) * clamp((2.6 - t) * 3, 0, 1));
+  if (t > 1.7) ally.y = ((t - 1.7) * 7) ** 2; moveAlly(t < 1.7 ? POSES.stand : POSES.overhead, dt, 0.8);
+  if (t > 2.6) hideAlly();
 }
 
 /* ---- Cash tornado: real banknotes that circle Sheru, then blow outwards ---- */
@@ -1002,6 +1220,7 @@ function startWave(n) {
   wave.gates = n === 1 ? [0.75, -0.75] : shuffle([...GATES]).slice(0, Math.min(4, 1 + Math.ceil(n / 2)));
   if (boss) {
     endChaos(); chaos.timer = Math.max(chaos.timer, 6);
+    if (giant.on) { giant.charge = 100 * Math.max(0, giant.left) / CONFIG.GIANT.duration; endGiant(); } // unused giant time is refunded before a duel
     const a = wave.gates[0], r = CONFIG.ARENA.spawnRadius;
     for (const e of enemies) if (e.active) { e.active = false; aliveCount--; burst(e.x, 1, e.z, 10, 0xffffff, 6, 0.26); } // a duel means a duel
     wave.boss = spawnEnemy(boss, Math.sin(a) * r, Math.cos(a) * r);
@@ -1009,7 +1228,7 @@ function startWave(n) {
     stopClip('entry', 0.3); // his music, his moment
     if (CONFIG.BOSS_INTRO) startCutscene(wave.boss, a); else { shake(0.6); startDuel(); }
   }
-  else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); if (n >= CONFIG.CHAOS.giantWave && !chaos.metGiant) chaos.timer = Math.min(chaos.timer, 4); }
+  else { announce('Wave ' + n, pick(WAVE_LINES)); sfx('wave'); }
 }
 const WAVE_LINES = ['They brought their own fingers', 'Everything must go. Especially them.', 'The slop is restocking', 'Hostile takeover in progress', 'Terms and conditions are attacking', 'Now with 20% more antlers'];
 // Every boss fight starts with full health and a surprise weapon that lasts until he is beaten.
@@ -1156,18 +1375,19 @@ function updateGrowFilm(dt) {
 function giantStomp() {
   shake(1); sfx('boom', 0); ui.flash = 0.55;
   ring(hero.x, hero.z, 15, 0xffc21a, 0.8); ring(hero.x, hero.z, 10, 0xffffff, 0.55); burst(hero.x, 0.4, hero.z, 70, 0xffffff, 18, 0.46);
-  blast(hero.x, hero.z, 13, 32 * mods.damage, 22);
+  blast(hero.x, hero.z, 13, 32 * CONFIG.GIANT.damage * mods.damage, 22);
 }
 function endCutscene(fight = true) {
   if (!cut.on) return;
   if (!cut.boss) {
     const { kind, landed } = cut; cut.on = false; document.body.classList.remove('cut', 'film'); $('bossCard').hidden = true; $('caption').textContent = ''; $('bars').classList.remove('on');
     hero.y = hero.vy = 0; hero.yaw = Math.atan2(-cut.dx, -cut.dz); hero.hips = 0; clock.last = performance.now();
-    if (!fight) { storm.on = false; return; }
+    if (!fight) { storm.on = false; hideAlly(); return; }
+    if (kind === 'ally') { hero.safe = Math.max(hero.safe, 1); if (!landed) sravananStrike(); if (ally.y > 0 || !allyRoot.visible) { ally.yaw = Math.atan2(cut.dx, cut.dz); ally.spin = ally.y = 0; poseAlly(); snapAlly(POSES.smash); } leaveAlly(); announce(...ally.done); return; }
     if (kind === 'outbid') { gameOver(); return; }
     if (kind === 'entry') { entryBlast(); return; }
     hero.scale = GROW_TO[2]; hero.safe = Math.max(hero.safe, 1); if (!landed) giantStomp();
-    if (chaos.active.length > 1) announceChaos();
+    giant.left = CONFIG.GIANT.duration;
     return;
   }
   cut.on = false; const e = cut.boss;
@@ -1202,7 +1422,7 @@ function updateFaceoff(dt) {
   if (flick > 0.5 && Math.random() < dt * 40) burst(hero.x + cut.dz * 1.1, 3, hero.z - cut.dx * 1.1, 1, 0x54d67a, 2.5, 0.13, 6);
 }
 function updateCutscene(dt) {
-  if (!cut.boss) { cut.t += dt; if (cut.kind === 'entry') updateEntryFilm(dt); else if (cut.kind === 'outbid') updateDefeatFilm(dt); else updateGrowFilm(dt); return; }
+  if (!cut.boss) { cut.t += dt; if (cut.kind === 'entry') updateEntryFilm(dt); else if (cut.kind === 'ally') updateAllyFilm(dt); else if (cut.kind === 'outbid') updateDefeatFilm(dt); else updateGrowFilm(dt); return; }
   if (cut.boss.type === 'naqli') { cut.t += dt; game.time += dt; updateFaceoff(dt); return; }
   const e = cut.boss, before = Math.floor(e.phase / Math.PI); cut.t += dt; game.time += dt;
   const t = cut.t, shot = t < CUTS.face ? 'boots' : t < CUTS.slam ? 'face' : t < CUTS.hero ? 'slam' : 'hero';
@@ -1239,8 +1459,23 @@ function cutsceneCamera(rdt) {
   const F = FACEOFF, H = CONFIG.MODELS.naqli.height, closeUp = k => { const d = (4.1 - k * 0.8) * hero.scale, h = hero.scale; cam.pos.set(hero.x + cut.dx * d - cut.dz * 1.3, 2 * h, hero.z + cut.dz * d + cut.dx * 1.3); cam.look.set(hero.x, 2.3 * h, hero.z); view(42, 0.03); };
   // Sheru's own scenes stay on the side the player was already watching from, so nobody loses their bearings.
   const orbit = (turn, dist, y, lookY, fov, roll, snap) => { const c = Math.cos(turn), n = Math.sin(turn), ox = cut.dx * c + cut.dz * n, oz = cut.dz * c - cut.dx * n; _v.set(hero.x + ox * dist, y, hero.z + oz * dist); cam.pos.lerp(_v, 1 - Math.exp(-snap * rdt)); _v.set(hero.x, lookY, hero.z); cam.look.lerp(_v, 1 - Math.exp(-snap * rdt)); view(fov, roll); };
+  const around = (turn, dist, y, lookY, fov, roll, snap) => { // same idea, centred on Sravanan
+    const c = Math.cos(turn), n = Math.sin(turn); _v.set(ally.x + (cut.dx * c + cut.dz * n) * dist, y, ally.z + (cut.dz * c - cut.dx * n) * dist); const r = Math.hypot(_v.x, _v.z); if (r > 37) { _v.x *= 37 / r; _v.z *= 37 / r; }
+    cam.pos.lerp(_v, 1 - Math.exp(-snap * rdt)); _v.set(ally.x, lookY, ally.z); cam.look.lerp(_v, 1 - Math.exp(-snap * rdt)); view(fov, roll);
+  };
   const size = hero.scale;
-  if (cut.kind === 'entry') {
+  if (cut.kind === 'ally') {
+    const A = ARRIVE, p = (from, to) => clamp((t - from) / (to - from), 0, 1), soft = k => k * k * (3 - 2 * k);
+    if (cut.shot === 'call') orbit(-0.35 + t * 0.12, (4.2 - t * 0.5) * size, 1.5 * size, 2.55 * size, 42, 0.04, 12);
+    else if (cut.shot === 'fall') around(0.5, 9.5, 0.7, Math.min(ally.y + 2, 15), 60, -0.06, 26);
+    else if (cut.shot === 'land') around(0.5 - p(A.land, A.rise) * 0.35, 7.2, 0.75, 1.7, 50, -0.04, 14);
+    else if (cut.shot === 'rise') { const k = soft(p(A.rise, A.brag)); around(0.15 - k * 0.4, 7.2 - k * 1.4, 0.8 + k * 1.7, 1.8 + k * 1.3, 48, 0.02, 9); }
+    else if (cut.shot === 'brag') { const k = p(A.brag, A.wind); around(-0.25 + k * 0.16, 4.7 - k * 0.6, 3.4, 3.5, 44, 0.03, 9); }
+    else if (cut.shot === 'wind') around(-0.3, 10, 2.4, 2.4, 54, 0, 8);
+    else if (cut.shot === 'whirl') { const k = p(A.whirl, A.leap); around(-0.3 + k * 0.7, 9 + k * 1.5, 2.2 + k * 1.6, 2.5, 58, 0.05, 9); }
+    else if (cut.shot === 'leap') around(0.4, 9, 0.9, 2.2 + ally.y * 0.9, 50, -0.05, 14);
+    else { const k = soft(p(A.smash, A.end)); around(0.4 - k * 0.4, 8.5 + k * 13, 1.5 + k * 7.5, 1.9 + k * 1.8, 60, 0, 9); }
+  } else if (cut.kind === 'entry') {
     const k = clamp((t - ENTRY.rise) / (ENTRY.drop - ENTRY.rise), 0, 1);
     if (cut.shot === 'face') orbit(0.35 - t * 0.25, (3.9 - t * 0.9) * size, 1.9 * size, 2.5 * size, 38, -0.06, 17);
     else if (cut.shot === 'rise') orbit(0.35 + k * k * (3 - 2 * k) * (TAU - 0.2), (5.6 + k * 1.6) * size, 0.8 + k * 1.6, hero.y + 1.7 * size, 56, 0.08 * Math.sin(k * Math.PI), 34);
@@ -1278,20 +1513,16 @@ const CHAOS_EVENTS = {
   surge:    { name: 'Surge pricing', text: 'Double score, double panic' },
   allsides: { name: 'Everyone is invited', text: 'They come from all sides' },
   slippery: { name: 'Freshly mopped floor', text: 'The sign was AI generated too' },
-  giant:    { name: 'Big boss energy', text: 'Bhai is now a landmark' },
   disco:    { name: 'Mandatory disco', text: 'They must dance. It is policy.' },
 };
 const CHAOS_IDS = Object.keys(CHAOS_EVENTS);
-const chaos = { active: [], on: {}, last: [], deck: [], metGiant: false, timer: 0, left: 0 };
-// Events come from a shuffled deck, so all of them turn up before any comes round again. The star event is never left to luck.
+const chaos = { active: [], on: {}, last: [], deck: [], timer: 0, left: 0 };
+// Events come from a shuffled deck, so all of them turn up before any comes round again.
 function drawChaos(taken) {
   const fresh = id => !chaos.last.includes(id) && !taken.includes(id);
   if (wave.duel) return pick(CONFIG.DUEL.chaos.filter(fresh));
-  const early = wave.n < CONFIG.CHAOS.giantWave, allowed = id => fresh(id) && !(early && id === 'giant');
-  if (!chaos.deck.some(allowed)) chaos.deck.push(...shuffle(CHAOS_IDS.filter(id => !chaos.deck.includes(id))));
-  const at = !early && !chaos.metGiant && fresh('giant') ? chaos.deck.indexOf('giant') : chaos.deck.findIndex(allowed), id = chaos.deck.splice(at, 1)[0];
-  if (id === 'giant') chaos.metGiant = true;
-  return id;
+  if (!chaos.deck.some(fresh)) chaos.deck.push(...shuffle(CHAOS_IDS.filter(id => !chaos.deck.includes(id))));
+  return chaos.deck.splice(chaos.deck.findIndex(fresh), 1)[0];
 }
 function updateChaos(dt) {
   if (chaos.active.length) { chaos.left -= dt; if (chaos.left <= 0) endChaos(); }
@@ -1305,16 +1536,11 @@ function updateChaos(dt) {
 function startChaos(ids) {
   chaos.active = ids; chaos.last = ids; chaos.left = CONFIG.CHAOS.duration;
   for (const id of ids) chaos.on[id] = true;
-  sfx('chaos');
-  if (chaos.on.giant && CONFIG.CINEMATICS && !cut.on) startFilm('giant', 'Giant Bhai', 'Now visible from space'); else { announceChaos(); shake(0.4); }
-}
-function announceChaos() {
-  const E = CHAOS_EVENTS, ids = chaos.active;
+  sfx('chaos'); shake(0.4);
+  const E = CHAOS_EVENTS;
   if (ids.length > 1) announce('Chaos mode ×3', E[ids[0]].name + ' + ' + E[ids[1]].name); else announce(E[ids[0]].name, E[ids[0]].text);
 }
-function endChaos() {
-  if (chaos.on.giant && game.state === 'play') { sfx('shrink'); burst(hero.x, 3, hero.z, 36, 0xfff0c4, 8, 0.4, 4); } // pffft
-  chaos.active = []; for (const id of CHAOS_IDS) chaos.on[id] = false; }
+function endChaos() { chaos.active = []; for (const id of CHAOS_IDS) chaos.on[id] = false; }
 
 /* ============================================================ BUY-ORDER */
 const BANK = [ // emoji, label, damage, behavior, cooldown, quip
@@ -1417,7 +1643,7 @@ function launchSpecial(item, index, count, target) {
   s.b = b; s.x = hero.x + dx; s.y = 1.9 * hero.scale; s.z = hero.z + dz; s.vx = dx * speed; s.vz = dz * speed;
   s.vy = b === 'explode' ? 9 : b === 'bounce' ? 6 : b === 'homing' ? 6 : 0;
   s.life = { pierce: 1.1, explode: 2.5, homing: 3.6, boomerang: 2.4, orbit: 5, chain_lightning: 0.9, freeze: 1.1, bounce: 4 }[b];
-  s.dmg = item.damage * mods.damage * (1 + (wave.n - 1) * 0.1) * (chaos.on.giant ? 1.5 : 1); s.hits.clear(); s.n = 0; s.t = 0; s.phase = index / count * TAU; s.target = target; s.uid = target ? target.uid : 0;
+  s.dmg = item.damage * mods.damage * (1 + (wave.n - 1) * 0.1) * (giant.on ? CONFIG.GIANT.damage : 1); s.hits.clear(); s.n = 0; s.t = 0; s.phase = index / count * TAU; s.target = target; s.uid = target ? target.uid : 0;
   s.mesh.geometry = look.geo; s.mesh.material.color.set(look.color); s.mesh.material.emissive.set(look.color).multiplyScalar(0.55); s.mesh.rotation.set(0, 0, 0); s.group.visible = true; s.group.scale.setScalar(hero.scale > 1.3 ? 1.5 : 1);
 }
 function updateWeapon(dt) {
@@ -1510,7 +1736,7 @@ function updateHero(dt) {
     hero.dash -= dt; hero.vx = hero.dashX * H.dashSpeed; hero.vz = hero.dashZ * H.dashSpeed;
     if (hero.dash <= 0) { hero.vx *= 0.35; hero.vz *= 0.35; }
     burst(hero.x, 1, hero.z, 1, 0xffd23c, 2, 0.3, 3);
-    for (const e of enemies) if (e.active && e.stomped <= 0 && (e.x - hero.x) ** 2 + (e.z - hero.z) ** 2 < (e.def.radius + 1.5 * hero.scale) ** 2) { e.stomped = 0.4; damageEnemy(e, H.dashDamage * mods.damage, hero.dashX, hero.dashZ, 18); shake(0.1); }
+    for (const e of enemies) if (e.active && e.stomped <= 0 && (e.x - hero.x) ** 2 + (e.z - hero.z) ** 2 < (e.def.radius + 1.5 * hero.scale) ** 2) { e.stomped = 0.4; damageEnemy(e, H.dashDamage * mods.damage * (giant.on ? CONFIG.GIANT.damage : 1), hero.dashX, hero.dashZ, 18); shake(0.1); }
   } else {
     const k = hero.stun > 0 ? 2 : slip ? H.slipAccel : H.accel;
     const wx = hero.stun > 0 ? 0 : (s * steer.y - c * steer.x) * speed, wz = hero.stun > 0 ? 0 : (c * steer.y + s * steer.x) * speed;
@@ -1523,17 +1749,17 @@ function updateHero(dt) {
   if (hero.y <= 0 && chaos.on.gravity && moving > 3) hero.vy = 7;
   hero.vy -= (chaos.on.gravity ? 9 : 32) * dt; hero.y += hero.vy * dt;
   if (hero.y < 0) { if (hero.vy < -6) { hero.punch = 0.8; burst(hero.x, 0.2, hero.z, 5, 0xffffff, 4, 0.22); } hero.y = 0; hero.vy = 0; }
-  hero.scale = damp(hero.scale, chaos.on.giant ? 2.3 : 1, 5, dt);
+  hero.scale = damp(hero.scale, giant.on ? 2.3 : 1, 5, dt);
   hero.yaw += angleDelta(hero.yaw, Math.atan2(hero.aimX, hero.aimZ)) * (1 - Math.exp(-14 * dt));
 
-  if (chaos.on.giant && moving > 2) { hero.stomp -= dt; if (hero.stomp <= 0) { hero.stomp = 0.38; ring(hero.x, hero.z, 5, 0xfff0c4, 0.3); shake(0.16); sfx('thud'); blast(hero.x, hero.z, 5, 14 * mods.damage, 10); } }
+  if (giant.on && moving > 2) { hero.stomp -= dt; if (hero.stomp <= 0) { hero.stomp = 0.38; ring(hero.x, hero.z, 5, 0xfff0c4, 0.3); shake(0.16); sfx('thud'); blast(hero.x, hero.z, 5, CONFIG.GIANT.stomp * CONFIG.GIANT.damage * mods.damage, 10); } }
 
   hero.fire -= dt;
   const target = hero.fire <= 0 && hero.stun <= 0 ? aimTarget() : null;
   if (target) {
     const rate = 1 + Math.min(CONFIG.GUN.maxFireBonus, mods.fire - 1); hero.fire = CONFIG.GUN.interval / rate / (chaos.on.surge ? 1.25 : 1); hero.punch = Math.max(hero.punch, 0.6);
     const n = mods.shots, a = Math.atan2(target.x - hero.x, target.z - hero.z), side = hero.side = -hero.side; hero.thrown = 0;
-    for (let i = 0; i < n; i++) fireShot(hero.x + Math.sin(a) * hero.scale + Math.cos(a) * 0.7 * side, 1.7 * hero.scale + hero.y, hero.z + Math.cos(a) * hero.scale - Math.sin(a) * 0.7 * side, target, CONFIG.GUN.damage * mods.damage * (chaos.on.giant ? 1.5 : 1), (i - (n - 1) / 2) * 0.13, Math.random() < 0.3 ? 1 : 0);
+    for (let i = 0; i < n; i++) fireShot(hero.x + Math.sin(a) * hero.scale + Math.cos(a) * 0.7 * side, 1.7 * hero.scale + hero.y, hero.z + Math.cos(a) * hero.scale - Math.sin(a) * 0.7 * side, target, CONFIG.GUN.damage * mods.damage * (giant.on ? CONFIG.GIANT.damage : 1), (i - (n - 1) / 2) * 0.13, Math.random() < 0.3 ? 1 : 0);
     sfx('throw');
   }
   // Body language: bob, lean into the movement, squash on throws and landings.
@@ -1732,6 +1958,7 @@ function updateEffects(dt) {
   for (const b of bolts) b.life -= dt;
   for (const r of rings) { if (r.life <= 0) continue; r.life -= dt; const t = 1 - Math.max(0, r.life) / r.max, k = 1 - (1 - t) ** 3; r.mesh.scale.set(r.radius * k + 0.01, 1, r.radius * k + 0.01); r.mesh.material.opacity = (1 - t * t) * 0.75; if (r.life <= 0) r.mesh.visible = false; }
   tree.shake = Math.max(0, tree.shake - dt * 2.2); tree.sqz = damp(tree.sqz, 0, 9, dt);
+  updateAlly(dt);
   if (storm.on) { storm.t += dt; if (storm.out >= 0 && (storm.out += dt) > 1.5) storm.on = false; }
   let landed = false;
   for (let i = 0; i < ornaments.length; i++) {
@@ -1744,8 +1971,8 @@ function updateEffects(dt) {
   ornamentMesh.count = ornaments.length;
 }
 function updateGame(dt) {
-  game.time += dt;
-  updateHero(dt); updateWaves(dt); updateChaos(dt); updateEnemies(dt); updateGuards(dt); updateWeapon(dt); updateShots(dt); updateFakes(dt); updateZones(dt); updateSpecials(dt); updatePickups(dt);
+  game.time += dt; if (wave.phase === 'fight') ally.cd = Math.max(0, ally.cd - dt);
+  updateGiant(dt); updateHero(dt); updateWaves(dt); updateChaos(dt); updateEnemies(dt); updateGuards(dt); updateWeapon(dt); updateShots(dt); updateFakes(dt); updateZones(dt); updateSpecials(dt); updatePickups(dt);
 }
 
 /* ============================================================ RENDER */
@@ -1760,7 +1987,7 @@ function updateCamera(rdt) {
     cam.pos.copy(camera.position); cam.look.set(1.9, 2.2, -10); return;
   }
   if (cut.on) { cutsceneCamera(rdt); return; }
-  cam.kick = damp(cam.kick, 0, game.slow > 0 ? 1.2 : 4, rdt); cam.dist = damp(cam.dist, chaos.on.giant ? 1.45 : wave.duel ? 1.18 : 1, 4, rdt);
+  cam.kick = damp(cam.kick, 0, game.slow > 0 ? 1.2 : 4, rdt); cam.dist = damp(cam.dist, giant.on ? 1.45 : wave.duel ? 1.18 : 1, 4, rdt);
   const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), tall = clamp((1.25 - camera.aspect) / 0.75, 0, 1), dist = C.distance * (1 + tall * 0.42) * cam.dist * (1 - cam.kick * 0.32), h = C.height * (1 + tall * 0.42) * cam.dist * (1 - cam.kick * 0.42);
   _v.set(hero.x - s * dist, h, hero.z - c * dist); cam.pos.lerp(_v, 1 - Math.exp(-11 * rdt));
   _v.set(hero.x + s * C.lookAhead, 1.6 * hero.scale, hero.z + c * C.lookAhead); cam.look.lerp(_v, 1 - Math.exp(-14 * rdt));
@@ -1775,9 +2002,9 @@ const mood = { dark: 0, disco: 0, surge: 0, slip: 0 };
 function updateMood(rdt) {
   const on = chaos.on, live = game.state === 'play';
   for (const [k, v] of [['dark', on.blackout], ['disco', on.disco], ['surge', on.surge], ['slip', on.slippery]]) mood[k] = damp(mood[k], live && v ? 1 : 0, 5, rdt);
-  if (cut.on && !cut.boss) { mood.dark = 0.8; mood.surge = cut.kind === 'giant' ? 0.55 : cut.kind === 'outbid' ? 0.9 : 0; }
+  if (cut.on && !cut.boss) { mood.dark = 0.8; mood.surge = cut.kind === 'giant' ? 0.55 : cut.kind === 'ally' ? 0.12 : cut.kind === 'outbid' ? 0.9 : 0; }
   else if (cut.on) { const calm = cut.shot === 'hero' || cut.shot === 'reply'; mood.dark = calm ? 0.4 : cut.shot === 'stand' ? 0.55 : 0.8; mood.surge = calm ? 0.2 : cut.shot === 'stand' ? 0.6 : 0.9; }
-  const star = cut.boss && cut.on && cut.shot !== 'hero' && cut.shot !== 'reply' ? cut.boss : hero; // who gets the spotlight
+  const star = cut.boss && cut.on && cut.shot !== 'hero' && cut.shot !== 'reply' ? cut.boss : cut.on && cut.kind === 'ally' && cut.shot !== 'call' ? ally : hero; // who gets the spotlight
   const d = 1 - mood.dark * 0.93, t = game.real;
   scene.background.copy(SKY.night).lerp(SKY.surge, mood.surge * (0.6 + Math.sin(t * 8) * 0.3)).lerp(SKY.dark, mood.dark);
   if (mood.disco > 0.02) scene.background.lerp(_c.setHSL(t * 0.35 % 1, 0.8, 0.22), mood.disco);
@@ -1867,7 +2094,7 @@ function announce(title, text) {
   b.classList.remove('slam'); void b.offsetWidth; b.classList.add('slam');
 }
 const fills = {};
-function bindFills() { for (const [k, sel] of Object.entries({ hp: '#hpBar > i', chaos: '#chaosTag > i', boss: '#bossBox .bar > i', dash: '#dashSlot > i', ult: '#ultSlot > i', buy: '#buySlot > i' })) fills[k] = document.querySelector(sel); }
+function bindFills() { for (const [k, sel] of Object.entries({ hp: '#hpBar > i', chaos: '#chaosTag > i', boss: '#bossBox .bar > i', dash: '#dashSlot > i', ult: '#ultSlot > i', buy: '#buySlot > i', giant: '#giantSlot > i', ally: '#allySlot > i' })) fills[k] = document.querySelector(sel); }
 function updateHud(rdt) {
   $('hurt').style.opacity = ui.hurt = Math.max(0, ui.hurt - rdt * 1.6);
   if (game.slow <= 0) $('bars').classList.remove('on');
@@ -1883,7 +2110,11 @@ function updateHud(rdt) {
   $('bossBox').hidden = !wave.boss?.active; if (wave.boss?.active) setText('bossName', BOSS_CARDS[wave.boss.type].name); if (wave.boss?.active) setFill(fills.boss, wave.boss.hp / wave.boss.maxHp);
   if (wave.phase === 'shop') { const h = $('shop').children[0], t = wave.chosen ? 'Nice purchase' : `Pick one: ${Math.ceil(wave.shop)}`; if (h.textContent !== t) h.textContent = t; }
   setFill(fills.dash, 1 - hero.dashCd / (CONFIG.HERO.dashCooldown * ease('dashCooldown'))); setFill(fills.ult, hero.ult / 100); $('ultSlot').classList.toggle('ready', hero.ult >= 100); setText('ultText', hero.ult >= 100 ? 'Ready. Make an entrance' : `Charging ${Math.floor(hero.ult)}%`);
+  const giantFill = giant.on ? giant.left / CONFIG.GIANT.duration : giant.charge / 100, rested = 1 - ally.cd / CONFIG.ALLY.cooldown, giantReady = !giant.on && giant.charge >= 100, allyReady = ally.cd <= 0;
+  setFill(fills.giant, giantFill); $('giantSlot').classList.toggle('ready', giantReady); $('giantSlot').classList.toggle('live', giant.on); setText('giantText', giant.on ? `×${CONFIG.GIANT.damage} damage, ${Math.ceil(giant.left)}s` : giantReady ? 'Ready. Get big' : `Charging ${Math.floor(giant.charge)}%`);
+  setFill(fills.ally, rested); $('allySlot').classList.toggle('ready', allyReady); setText('allyText', allyReady ? 'Ready. Call him' : `Resting ${Math.ceil(ally.cd)}s`);
   if (input.touch) {
+    for (const [id, fill, ready] of [['tGiant', giantFill, giantReady], ['tAlly', rested, allyReady]]) { $(id).classList.toggle('ready', ready); $(id).style.setProperty('--fill', Math.floor(fill * 100) + '%'); }
     $('tDash').classList.toggle('wait', hero.dashCd > 0); $('tUlt').classList.toggle('ready', hero.ult >= 100); $('tUlt').style.setProperty('--fill', Math.floor(hero.ult) + '%');
     $('tBuy').classList.toggle('ready', !weapon.item && game.coins >= orderCost()); $('buySlot').classList.toggle('armed', Boolean(weapon.item));
   }
@@ -1966,7 +2197,8 @@ function startGame() {
   for (const g of guards) { g.active = false; g.x = g.z = 0; g.root.visible = false; }
   ornaments.length = 0; freeSpots = shuffle(Array.from({ length: CONFIG.ORNAMENT.max }, (_, i) => i));
   weapon.item = weapon.duel = weapon.saved = null; wave.duel = false; for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
-  endChaos(); chaos.last = []; chaos.deck = []; chaos.metGiant = false; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
+  Object.assign(giant, { on: false, left: 0, charge: CONFIG.GIANT.startCharge }); ally.cd = CONFIG.ALLY.firstWait; hideAlly();
+  endChaos(); chaos.last = []; chaos.deck = []; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
   for (const id of ['title', 'over', 'paused', 'buy']) $(id).hidden = true;
   $('hud').hidden = false; $('touch').hidden = !input.touch; document.activeElement.blur(); clock.last = performance.now();
   startWave(1); announce('Buy the North Pole', 'Protect the tree from the slop');

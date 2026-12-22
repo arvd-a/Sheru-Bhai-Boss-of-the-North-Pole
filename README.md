@@ -15,6 +15,10 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 | ![Sheru in white facing his copy in a black suit](docs/naqli-bhai.jpg) | ![Close-up of a grinning, sharp-toothed Santa](docs/uncanny-santa.jpg) |
 | **Naqli Bhai** | **Uncanny Santa** |
 
+![Mukhathala Sravanan in bronze armour, mace on his shoulder, twirling his moustache](docs/sravanan.jpg)
+
+**Mukhathala Sravanan**, the friend you call when it gets serious.
+
 ## How to play
 
 **Goal:** protect the tree and survive as many waves as you can. There are two ways to lose:
@@ -28,7 +32,9 @@ Normal enemies can't kill Sheru. They only knock him around and make him drop co
 2. **Collect coins.** Sold enemies drop them. Coins pay for Buy Orders.
 3. **Press B early.** You start with 30 coins and the first order costs 15. Type anything and it becomes a weapon for 32 seconds. Each order costs 5 more than the last.
 4. **Press Q when it glows.** Gangster Entry hits everything around you. Time stops while Sheru makes his entrance, so it is safe to use in a tight spot.
-5. **Pick an upgrade** between waves with 1, 2 or 3. You have 10 seconds, then Sheru buys one at random.
+5. **Press G to become Giant Bhai.** Twelve seconds of double size and double damage. It charges like Gangster Entry, but takes more than twice as long.
+6. **Press F to call Mukhathala Sravanan.** He drops from the sky and wipes out the entire wave with one swing of his mace, then rests for 100 seconds.
+7. **Pick an upgrade** between waves with 1, 2 or 3. You have 10 seconds, then Sheru buys one at random.
 
 ### Controls
 
@@ -38,6 +44,8 @@ Normal enemies can't kill Sheru. They only knock him around and make him drop co
 | Mouse | Aim (throwing is automatic) |
 | Shift or Space | Dash through enemies |
 | Q | Gangster Entry, when charged |
+| G | Giant Bhai, when charged |
+| F | Call Mukhathala Sravanan, when he has rested |
 | B | Buy Order |
 | 1 2 3 | Choose an upgrade in the Shopping Break |
 | L | Toggle mouse-look camera |
@@ -45,9 +53,9 @@ Normal enemies can't kill Sheru. They only knock him around and make him drop co
 | M | Mute |
 | R | Restart after game over |
 | Enter or click | Skip a boss's entrance or victory scene |
-| Enter | Skip Gangster Entry and giant mode scenes |
+| Enter | Skip the Gangster Entry, Giant Bhai and Sravanan scenes |
 
-**On a phone or tablet:** put your left thumb anywhere on the lower left to steer. Sheru aims and throws by himself, even while running away. Dash, Entry and Buy are on the right; tap Dash without steering to jump back from danger. There is a pause button at the top right, and a tap skips boss scenes. Enemies and bosses are a bit weaker than on a computer. Landscape shows more of the arena.
+**On a phone or tablet:** put your left thumb anywhere on the lower left to steer. Sheru aims and throws by himself, even while running away. Dash, Entry, Giant, Mace (Sravanan) and Buy are on the right; tap Dash without steering to jump back from danger. There is a pause button at the top right, and a tap skips boss scenes. Enemies and bosses are a bit weaker than on a computer. Landscape shows more of the arena.
 
 ### Enemies
 
@@ -67,6 +75,7 @@ Boss waves are one-on-one duels, each with its own cutscene and music. The bosse
 - He gets a random free weapon that lasts for the whole fight. A paid Buy Order is put aside and returned afterwards.
 - Red circles on the ground show where a big attack will land. Leave before they fill up, or dash through the hit.
 - Bosses drop coins as they lose health, and every coin heals Sheru by 1.
+- Giant Bhai works in duels. Sravanan can't end one alone: he takes a quarter of the boss's full health.
 - Below 45% health a boss gets angry: faster, with double leaps or double dashes.
 
 | Boss | Attacks |
@@ -98,7 +107,7 @@ You are offered 3 of these after every wave:
 
 ### Chaos events
 
-Every 18 to 25 seconds something goes wrong for 12 seconds: low gravity, a blackout, surge pricing (double score), enemies from all sides, a slippery floor, a giant Sheru, or mandatory disco. Sometimes two hit at once. That is Chaos Mode, worth triple score. Giant Bhai always appears early in wave 2, and every event turns up before any of them comes round again. Only low gravity, blackout, surge pricing and the slippery floor can happen during a boss fight.
+Every 18 to 25 seconds something goes wrong for 12 seconds: low gravity, a blackout, surge pricing (double score), enemies from all sides, a slippery floor, or mandatory disco. Sometimes two hit at once. That is Chaos Mode, worth triple score. Every event turns up before any of them comes round again. Only low gravity, blackout, surge pricing and the slippery floor can happen during a boss fight.
 
 ## Run it locally
 
@@ -132,7 +141,7 @@ index.html       page, styles and menus
 main.js          the whole game; all settings are in CONFIG at the top
 worker.js        Cloudflare Worker proxy for AI Buy Orders
 wrangler.toml    worker settings and rate limit
-models/          the six 3D models (.glb); Naqli Bhai reuses Sheru's
+models/          the seven 3D models (.glb); Naqli Bhai reuses Sheru's
 sounds/          song clips for the big moments (.mp3)
 docs/            README screenshots
 ```
@@ -150,10 +159,11 @@ Useful settings in `CONFIG`:
 | `WAVES.hpCompound` | How hard late waves get |
 | `GUN.interval` | Throw speed |
 | `CHAOS.stackChance` | How often Chaos Mode happens |
-| `CHAOS.giantWave` | The wave where Giant Bhai is guaranteed |
+| `GIANT` | Giant Bhai: charge speed, duration and damage |
+| `ALLY` | Sravanan: first wait, rest time and his hit on bosses |
 | `DUEL` | Boss fights: Sheru's health, coin healing, boss growth |
 | `TOUCH` | Difficulty on phones and tablets; 1 means the same as desktop |
-| `CINEMATICS` | Set to `false` to remove the Gangster Entry, giant mode and defeat scenes |
+| `CINEMATICS` | Set to `false` to remove the Gangster Entry, Giant Bhai, Sravanan and defeat scenes |
 | `BOSS_INTRO` | Set to `false` to remove the boss entrance scenes |
 | `WAVES.naqliOn` | When Naqli Bhai appears; -1 removes him |
 | `CLIPS` | Song files and their volumes |
@@ -161,7 +171,8 @@ Useful settings in `CONFIG`:
 
 ## How it works
 
-- The models have no skeletons. A vertex shader bends them around joint positions set in `CONFIG.MODELS`, which gives walking, throwing and wobbling at little cost.
+- Most models have no skeletons. A vertex shader bends them around joint positions set in `CONFIG.MODELS`, which gives walking, throwing and wobbling at little cost.
+- Mukhathala Sravanan has a real 21-bone skeleton. His poses run through springs, his arms and legs are solved from hand and foot positions, and his shawl is simulated cloth.
 - The cutscenes are played live in the game world with scripted cameras, so there are no video files.
 - Naqli Bhai is Sheru's model with the suit dyed black in the shader.
 - Enemies, projectiles, coins and particles are pooled and instanced, so large crowds need few draw calls.

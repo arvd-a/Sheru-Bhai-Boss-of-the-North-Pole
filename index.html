@@ -64,6 +64,7 @@ kbd { display: inline-block; min-width: 1.9em; padding: .05em .45em; text-align:
 .slot small { display: block; font-size: 13px; font-weight: 600; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
 #buyName { display: inline-block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .slot > i { position: absolute; left: 0; bottom: 0; height: 5px; width: 100%; background: var(--gold); transform-origin: 0 50%; }
+.slot.live { border-color: var(--cash); }
 .slot.ready { border-color: var(--gold); background: linear-gradient(#8a5200, #4a2600); animation: throb .7s infinite alternate; }
 @keyframes throb { to { box-shadow: 0 0 22px var(--gold); } }
 #banner { position: absolute; top: 21%; left: 0; right: 0; text-align: center; opacity: 0; }
@@ -92,11 +93,12 @@ kbd { display: inline-block; min-width: 1.9em; padding: .05em .45em; text-align:
 #bossCard span { display: inline-block; margin-top: 14px; padding: 3px 18px; background: var(--red); font-size: clamp(16px, 2vw, 26px); font-weight: 800; }
 #bossCard.naqli b { color: #14090d; -webkit-text-stroke: 3px var(--gold); paint-order: stroke fill; text-shadow: 0 0 34px #ff2438, 0 10px 0 #5e0a16; animation: none; }
 #bossCard.naqli span { background: #14090d; color: var(--gold); border: 2px solid var(--gold); }
-#bossCard.entry b, #bossCard.giant b { color: var(--gold); text-shadow: 0 5px 0 var(--gold-deep), 0 11px 0 var(--red-deep), 0 0 60px rgba(255,190,40,.7); animation: none; }
+#bossCard.entry b, #bossCard.giant b, #bossCard.ally b { color: var(--gold); text-shadow: 0 5px 0 var(--gold-deep), 0 11px 0 var(--red-deep), 0 0 60px rgba(255,190,40,.7); animation: none; }
 #bossCard.outbid b { color: var(--red); text-shadow: 0 6px 0 #000, 0 0 50px rgba(0,0,0,.8); animation: none; }
 #bossCard.outbid span { background: #000; }
-#bossCard.entry, #bossCard.giant, #bossCard.outbid { animation-duration: 1.4s; animation-fill-mode: both; animation-name: stamp; }
-#bossCard.entry span, #bossCard.giant span { background: #14090d; color: var(--snow); }
+#bossCard.entry, #bossCard.giant, #bossCard.ally, #bossCard.outbid { animation-duration: 1.4s; animation-fill-mode: both; animation-name: stamp; }
+#bossCard.ally b { font-size: clamp(30px, 6.6vw, 96px); }
+#bossCard.entry span, #bossCard.giant span, #bossCard.ally span { background: #14090d; color: var(--snow); }
 @keyframes stamp { 0% { opacity: 0; transform: scale(3) rotate(-5deg); } 16% { opacity: 1; transform: scale(.94) rotate(-2deg); } 24%, 100% { opacity: 1; transform: rotate(-2deg); } }
 @keyframes glitch { 0%, 100% { transform: none; } 12% { transform: translate(-9px, 3px) skewX(-8deg); text-shadow: -14px 0 0 #ff2a4f, 12px 0 0 #35e0ff, 0 10px 0 #000; }
   18% { transform: none; } 55% { transform: translate(7px, -2px) skewX(5deg); text-shadow: 10px 0 0 #ff2a4f, -13px 0 0 #35e0ff, 0 10px 0 #000; } 61% { transform: none; } }
@@ -156,10 +158,11 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
 #tDash { right: 22px; bottom: 34px; width: 98px !important; height: 98px !important; } #tUlt { right: 132px; bottom: 30px; } #tBuy { right: 26px; bottom: 144px; }
 #touch #tPause { right: 18px; top: 68px; width: 44px; height: 44px; border-radius: 8px; border: 0; }
 #touch button:active { filter: brightness(1.5); } #tDash.wait { opacity: .45; }
-#touch #tUlt { background: conic-gradient(rgba(255,201,60,.55) var(--fill, 0%), var(--panel) 0); }
-#touch .ready, #touch #tUlt.ready { box-shadow: 0 0 22px var(--gold); background: linear-gradient(#b06a00, #5a3000); }
+#touch #tUlt, #touch #tGiant, #touch #tAlly { background: conic-gradient(rgba(255,201,60,.55) var(--fill, 0%), var(--panel) 0); }
+#tGiant { right: 124px; bottom: 126px; } #tAlly { right: 26px; bottom: 240px; }
+#touch .ready, #touch #tUlt.ready, #touch #tGiant.ready, #touch #tAlly.ready { box-shadow: 0 0 22px var(--gold); background: linear-gradient(#b06a00, #5a3000); }
 .touch #dock { bottom: auto; top: 92px; transform: translateX(-50%) scale(.75); }
-.touch #ultSlot, .touch #buySlot:not(.armed) { display: none; }
+.touch #ultSlot, .touch #giantSlot, .touch #allySlot, .touch #buySlot:not(.armed) { display: none; }
 .touch .keys, .touch #dashSlot, .touch #dock kbd, .touch #ornLine { display: none; }
 
 @media (max-width: 760px) {
@@ -176,6 +179,9 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   #money { top: 12px; } #center { top: 74px; width: 92vw; } #wave { font-size: 17px; } .touch #dock { top: 148px; }
   #banner { top: 27%; } #shop { bottom: 250px; }
 }
+@media (orientation: landscape) and (max-height: 560px) { #tAlly { right: 228px; bottom: 30px; } #tGiant { right: 124px; bottom: 124px; } }
+@media (min-width: 1101px) { #dock .slot { white-space: nowrap; min-width: 138px; } }
+@media (max-width: 1100px) { #dock { gap: 7px; } .slot { min-width: 104px; padding: 7px 9px; font-size: 14px; } .slot small { font-size: 12px; } }
 @media (max-height: 640px) { .keys { margin-top: 14px; gap: 5px 10px; } .lede { margin: 10px 0 14px; } h1 { font-size: clamp(40px, 13vh, 90px); } }
 @media (prefers-reduced-motion: reduce) { .slot.ready { animation: none; box-shadow: 0 0 16px var(--gold); } #bossCard b { animation: none; } }
 </style>
@@ -208,6 +214,8 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   <div id="dock">
     <div class="slot" id="dashSlot"><kbd>Shift</kbd> Dash<small>Knocks slop over</small><i></i></div>
     <button class="slot" id="ultSlot"><kbd>Q</kbd> Gangster Entry<small id="ultText"></small><i></i></button>
+    <button class="slot" id="giantSlot"><kbd>G</kbd> Giant Bhai<small id="giantText"></small><i></i></button>
+    <button class="slot" id="allySlot"><kbd>F</kbd> Sravanan<small id="allyText"></small><i></i></button>
     <button class="slot" id="buySlot"><kbd>B</kbd> <span id="buyName">Buy Order</span><small id="buyInfo"></small><i></i></button>
   </div>
 </div>
@@ -222,7 +230,7 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   <div id="stickArea"></div>
   <div id="stick"><div id="nub"></div></div>
   <button id="tPause" aria-label="Pause">II</button>
-  <button id="tDash">Dash</button><button id="tUlt">Entry</button><button id="tBuy">Buy</button>
+  <button id="tDash">Dash</button><button id="tUlt">Entry</button><button id="tGiant">Giant</button><button id="tAlly">Mace</button><button id="tBuy">Buy</button>
 </div>
 
 <section id="title" class="screen">
@@ -236,6 +244,8 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
       <span><kbd>Mouse</kbd></span><span>Aim. Throwing is automatic</span>
       <span><kbd>Shift</kbd> <kbd>Space</kbd></span><span>Dash through enemies</span>
       <span><kbd>Q</kbd></span><span>Gangster Entry, when charged</span>
+      <span><kbd>G</kbd></span><span>Giant Bhai, double damage</span>
+      <span><kbd>F</kbd></span><span>Call Mukhathala Sravanan</span>
       <span><kbd>B</kbd></span><span>Buy Order: type any weapon</span>
       <span><kbd>L</kbd></span><span>Toggle mouse-look camera</span>
       <span><kbd>P</kbd> <kbd>Esc</kbd></span><span>Pause</span>
@@ -272,6 +282,6 @@ h1 small { display: block; margin-top: .55em; font-size: .3em; line-height: 1.05
   </div>
 </section>
 
-<script type="module" src="./main.js?v=2.0"></script>
+<script type="module" src="./main.js?v=2.1"></script>
 </body>
 </html>
