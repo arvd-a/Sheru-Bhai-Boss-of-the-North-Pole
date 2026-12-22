@@ -663,7 +663,8 @@ function stopClip(name, fade = 0.5) {
   const t = audio.ctx.currentTime;
   clip.gain.gain.cancelScheduledValues(t); clip.gain.gain.setTargetAtTime(0, t, fade / 4); clip.source.stop(t + fade); clip.source = null;
 }
-// Decides every frame which song should be heard: the boss over Sravanan over Gangster Entry over giant mode over the jingle.
+// Decides every frame which song should be heard. A boss owns his entrance and his victory. Otherwise the latest power-up plays,
+// then the song underneath comes back: Sravanan or Gangster Entry, then giant mode, then the boss theme, then the jingle.
 function updateClips() {
   if (!audio.ctx) return;
   const { entry, giant: big, santa, naqli, sravanan } = audio.clips, live = game.state === 'play' && game.dying <= 0;
@@ -671,7 +672,8 @@ function updateClips() {
   for (const name in want) { const clip = audio.clips[name]; if (!clip) continue; if (want[name] && !clip.source) playClip(name, true); else if (!want[name]) stopClip(name); }
   if (!live) { stopClip('entry', 0.8); stopClip('sravanan', 0.8); }
   const t = audio.ctx.currentTime, fadeTo = (param, value) => param.setTargetAtTime(value, t, 0.09);
-  const top = santa?.source ? santa : naqli?.source ? naqli : sravanan?.source ? sravanan : entry?.source ? entry : big?.source ? big : null;
+  const boss = santa?.source ? santa : naqli?.source ? naqli : null, power = sravanan?.source ? sravanan : entry?.source ? entry : big?.source ? big : null;
+  const top = cut.on && (cut.boss || cut.kind === 'outbid') ? boss || power : power || boss;
   for (const clip of [big, santa, naqli]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
   fadeTo(audio.music.gain, top || (cut.on && cut.kind === 'ally') ? 0 : 0.42);
 }
@@ -996,7 +998,7 @@ function dash() {
 }
 function gangsterEntry() {
   if (game.state !== 'play' || game.paused || cut.on || hero.ult < 100 || game.dying > 0) return;
-  const themed = Boolean(audio.clips.entry) && !(wave.boss && audio.clips[wave.boss.type]); // never talks over a boss theme
+  const themed = Boolean(audio.clips.entry);
   if (themed) { stopClip('sravanan', 0.3); playClip('entry', false); }
   if (!CONFIG.CINEMATICS) { entryBlast(); return; }
   if (!themed) sfx('rise');
@@ -1004,7 +1006,7 @@ function gangsterEntry() {
 }
 function goGiant() {
   if (game.state !== 'play' || game.paused || cut.on || giant.on || giant.charge < 100 || game.dying > 0) return;
-  giant.on = true; giant.charge = 0; giant.left = CONFIG.GIANT.duration;
+  giant.on = true; giant.charge = 0; giant.left = CONFIG.GIANT.duration; stopClip('entry', 0.4); stopClip('sravanan', 0.4); // the newest power-up gets the music
   if (CONFIG.CINEMATICS) startFilm('giant', 'Giant Bhai', 'Double size, double damage'); else { giantStomp(); announce('Giant Bhai', 'Double size, double damage'); }
 }
 function updateGiant(dt) { if (giant.on && wave.phase === 'fight' && (giant.left -= dt) <= 0) endGiant(); }
@@ -1127,7 +1129,7 @@ function callSravanan() {
   let best = 1e9; for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, x = hero.x + Math.sin(a) * 6.5, z = hero.z + Math.cos(a) * 6.5, r = Math.hypot(x, z), side = Math.abs(-Math.sin(a) * Math.sin(cam.yaw) - Math.cos(a) * Math.cos(cam.yaw)), cost = Math.max(0, 9 - r) * 10 + Math.max(0, r - 21) * 6 + side * 2 + i * 0.01; if (cost < best) { best = cost; ally.x = x; ally.z = z; } }
   if (!CONFIG.CINEMATICS) { ally.y = ally.spin = 0; ally.yaw = Math.atan2(-Math.sin(cam.yaw), -Math.cos(cam.yaw)); poseAlly(); snapAlly(POSES.smash); sravananStrike(); leaveAlly(); announce(...ally.done); return; }
   startFilm('ally', 'Mukhathala Sravanan', 'The mace has arrived');
-  if (audio.clips.sravanan && !(wave.boss && audio.clips[wave.boss.type])) { stopClip('entry', 0.3); playClip('sravanan', false); } else sfx('conch'); // a boss keeps his own theme
+  if (audio.clips.sravanan) { stopClip('entry', 0.3); playClip('sravanan', false); } else sfx('conch');
 }
 function updateAllyFilm(dt) {
   const t = cut.t, A = ARRIVE, shot = t < A.fall ? 'call' : t < A.land ? 'fall' : t < A.rise ? 'land' : t < A.brag ? 'rise' : t < A.wind ? 'brag' : t < A.whirl ? 'wind' : t < A.leap ? 'whirl' : t < A.smash ? 'leap' : 'smash';
@@ -1346,6 +1348,7 @@ function updateEntryFilm(dt) {
 const DEFEAT = { hit: 0, fall: 0.45, gloat: 1.15, end: 4.2 };
 const GLOATS = { naqli: ['Like I said. The original.', 'I will keep the suit.', 'Send me the invoice.'], santa: ['HO. HO. SOLD.', 'YOU ARE ON THE LIST NOW.', 'NO RETURNS. EVER.'] };
 function startDefeat() {
+  stopClip('entry', 0.4); stopClip('sravanan', 0.4);
   const e = wave.boss; startFilm('outbid', 'Outbid', BOSS_CARDS[e.type].name + ' owns the North Pole now'); cut.foe = e;
   let dx = e.x - hero.x, dz = e.z - hero.z; const l = Math.hypot(dx, dz) || 1, gap = e.type === 'santa' ? 7.5 : 5; dx /= l; dz /= l;
   if (Math.hypot(hero.x + dx * gap, hero.z + dz * gap) < CONFIG.ARENA.treeRadius + e.def.radius + 0.8) { const r = Math.hypot(hero.x, hero.z) || 1; dx = hero.x / r; dz = hero.z / r; }
