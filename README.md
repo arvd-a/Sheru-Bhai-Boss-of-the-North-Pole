@@ -87,7 +87,7 @@ Boss waves are one-on-one duels, each with its own cutscene and music. The bosse
 |---|---|
 | Naqli Bhai | Throws fake cash, dashes at you, and charges his own Naqli Entry. Hide behind the tree to block the cash, or shred it with a dash |
 | Pacha Marco | Charges down a red lane, slams the ground so a shockwave rolls outwards (dash through it), and throws crates. Bait his charge into the tree or the edge of the arena: he gets dizzy and takes double damage |
-| Uncanny Santa | Stomps, leaps onto your position, and throws glitchy gifts that explode around you |
+| Uncanny Santa | The final boss, and the hardest. Stomps with a shockwave, leaps onto your position, calls down a storm of falling gifts, throws gifts that explode, and glitches out of sight to reappear behind you. Below 45% health he leaps three times in a row |
 
 ### Upgrades
 
@@ -105,6 +105,7 @@ You are offered 3 of these after every wave:
 
 ### Tips
 
+- When Santa vanishes, dash straight away: he comes back behind you with a stomp ready. In the gift storm, keep moving and change direction.
 - Shoot Santa's gifts before they go off. The blast then hurts him instead of you.
 - Go for reindeer while they shake. That is your warning before the charge.
 - Every ornament helps: they raise the tree's HP and your throw speed, up to 150 ornaments.

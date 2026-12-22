@@ -30,7 +30,7 @@ const CONFIG = {
     elf:      { hp: 24,  speed: 4.8, dmg: 3,  every: 1.0, radius: 0.8, score: 10,  coins: 1, ult: 3 },
     snowman:  { hp: 105, speed: 2.0, dmg: 8,  every: 1.6, radius: 1.3, score: 30,  coins: 3, ult: 7 },
     reindeer: { hp: 52,  speed: 5.0, dmg: 9,  every: 1.5, radius: 1.2, score: 25,  coins: 2, ult: 5, charge: 16 },
-    santa:    { hp: 3200, speed: 5.6, dmg: 20, every: 1.0, radius: 2.8, score: 500, coins: 30, ult: 40, special: 2.4, stomp: 7.5, leap: 6.8, leapDmg: 25, boss: true },
+    santa:    { hp: 3400, speed: 5.9, dmg: 20, every: 0.9, radius: 2.8, score: 500, coins: 30, ult: 40, special: 2.4, stomp: 7.5, leap: 6.8, leapDmg: 22, quakeDmg: 8, stormDmg: 8, stormGifts: 8, boss: true },
     naqli:    { hp: 2100, speed: 7.5, dmg: 20, every: 1.25, radius: 1.2, score: 400, coins: 24, ult: 35, dash: 32, dashDmg: 11, noteDmg: 4, blast: 9.5, boss: true },
     marco:    { hp: 3000, speed: 4.6, dmg: 18, every: 1.5, radius: 2.1, score: 450, coins: 28, ult: 38, special: 2.6, slam: 7, quakeDmg: 11, charge: 27, chargeDmg: 22, crateDmg: 13, dizzy: 2, boss: true },
     gift:     { hp: 14,  speed: 0,   dmg: 16, every: 9,   radius: 0.9, score: 5,   coins: 1, ult: 1, fuse: 2.4, blast: 5 },
@@ -786,14 +786,14 @@ const tree = { hp: 1, maxHp: 1, shake: 0, sqz: 0, opacity: 1, yaw: Math.PI };
 const mods = { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 };
 const stats = { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null };
 
-const enemies = Array.from({ length: CONFIG.MAX_ENEMIES + 30 }, () => ({ active: false, type: 'elf', def: CONFIG.ENEMIES.elf, uid: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, hp: 1, maxHp: 1, yaw: 0, phase: 0, flash: 0, freeze: 0, attack: 0, lunge: 0, state: 0, timer: 0, dx: 0, dz: 1, size: 1, stomped: 0, run: 0, lag: 0, lagV: 0, bow: 0, bowV: 0, hand: 1, combo: 0, stage: 0, again: false, stateAt: 0, fromX: 0, fromZ: 0, toX: 0, toZ: 0, thrown: 0, let: false, second: 0 }));
+const enemies = Array.from({ length: CONFIG.MAX_ENEMIES + 30 }, () => ({ active: false, type: 'elf', def: CONFIG.ENEMIES.elf, uid: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, hp: 1, maxHp: 1, yaw: 0, phase: 0, flash: 0, freeze: 0, attack: 0, lunge: 0, state: 0, timer: 0, dx: 0, dz: 1, size: 1, stomped: 0, run: 0, lag: 0, lagV: 0, bow: 0, bowV: 0, hand: 1, combo: 0, stage: 0, again: false, stateAt: 0, fromX: 0, fromZ: 0, toX: 0, toZ: 0, thrown: 0, let: false, second: 0, ghost: false }));
 let nextUid = 1, aliveCount = 0;
 const shots = Array.from({ length: CONFIG.FX.projectiles }, () => ({ life: 0, kind: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dmg: 0, target: null, uid: 0, size: 1, spin: 0 }));
 const specials = Array.from({ length: 26 }, () => ({ life: 0, b: 'pierce', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dmg: 0, target: null, uid: 0, hits: new Map(), n: 0, t: 0, phase: 0, group: null }));
 const coins = Array.from({ length: CONFIG.FX.coins }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }));
 const particles = Array.from({ length: CONFIG.FX.particles }, () => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0.2, g: 14, r: 1, gr: 1, b: 1 }));
 const fakes = Array.from({ length: 40 }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vz: 0, spin: 0 })); // Naqli Bhai's counterfeit notes
-const zones = Array.from({ length: 6 }, () => ({ life: 0, max: 1, x: 0, z: 0, r: 1, dmg: 0, edge: null, fill: null })); // red circles: leave before they fill up
+const zones = Array.from({ length: 16 }, () => ({ life: 0, max: 1, x: 0, z: 0, r: 1, dmg: 0, edge: null, fill: null })); // red circles: leave before they fill up
 const puddles = Array.from({ length: 40 }, () => ({ life: 0, x: 0, z: 0, r: 1 }));
 const rings = Array.from({ length: 12 }, () => ({ life: 0, max: 1, radius: 1, mesh: null }));
 const bolts = Array.from({ length: 48 }, () => ({ life: 0, a: new THREE.Vector3(), b: new THREE.Vector3() }));
@@ -899,7 +899,7 @@ function spawnEnemy(type, x, z) {
   const def = CONFIG.ENEMIES[type], W = CONFIG.WAVES, growth = (1 + (wave.n - 1) * W.hpGrowth) * Math.pow(W.hpCompound, wave.n - 1);
   e.active = true; e.type = type; e.def = def; e.uid = nextUid++; e.x = x; e.z = z; e.y = 0; e.vx = e.vy = e.vz = e.kx = e.kz = 0;
   e.hp = e.maxHp = def.hp * (type === 'gift' ? 1 : growth) * (def.boss ? 1 + Math.max(0, wave.n - 3) * CONFIG.DUEL.hpGrowth : 1) * ease(def.boss ? 'bossHp' : 'enemyHp'); e.phase = rand(TAU); e.flash = e.freeze = e.lunge = 0; e.attack = rand(0.2, 0.6);
-  e.state = 0; e.combo = e.stage = e.second = 0; e.again = e.let = false; e.hand = 1; if (def.boss) e.dx = e.dz = 0; e.timer = def.boss ? 2.5 : type === 'gift' ? def.fuse : rand(0.4, 1.4); e.size = type === 'elf' ? rand(0.88, 1.15) : 1; e.stomped = 0;
+  e.state = 0; e.combo = e.stage = e.second = 0; e.again = e.let = e.ghost = false; e.thrown = 0; e.hand = 1; if (def.boss) e.dx = e.dz = 0; e.timer = def.boss ? 2.5 : type === 'gift' ? def.fuse : rand(0.4, 1.4); e.size = type === 'elf' ? rand(0.88, 1.15) : 1; e.stomped = 0;
   e.run = e.lag = e.lagV = e.bow = e.bowV = 0; e.yaw = Math.atan2(-x, -z); aliveCount++;
   return e;
 }
@@ -914,7 +914,7 @@ const heightOf = type => type === 'marco' ? CONFIG.MARCO.height : CONFIG.MODELS[
 const tallTarget = e => e.type === 'santa' || e.type === 'marco';
 const midY = e => e.y + (e.type === 'santa' ? 3.4 : e.type === 'naqli' ? 2.1 : e.type === 'marco' ? 2.9 : e.type === 'gift' ? 0.7 : 1.3);
 function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
-  if (!e.active || stats.lostTo || game.dying > 0) return; // the fight is already lost
+  if (!e.active || e.ghost || stats.lostTo || game.dying > 0) return; // glitched away, or the fight is already lost
   if (e.type === 'marco' && e.state === 5) dmg *= 2; // dizzy
   e.hp -= dmg; e.flash = 1; e.lagV += rand(-1.6, 1.6); e.bowV -= Math.min(7, 1.5 + dmg * 0.06);
   const resist = e.def.boss ? 0.07 : e.type === 'snowman' ? 0.4 : 1;
@@ -1288,7 +1288,7 @@ function poseMarco(e) {
 }
 
 /* ---- Pacha Marco: the fight. A red lane for the charge, quakes that roll outwards, and flying crates ---- */
-const quakes = Array.from({ length: 5 }, () => ({ life: 0, x: 0, z: 0, r: 0, dmg: 0, mesh: null })), crates = Array.from({ length: 8 }, () => ({ life: 0, fx: 0, fz: 0, tx: 0, tz: 0, spin: 0 }));
+const quakes = Array.from({ length: 5 }, () => ({ life: 0, x: 0, z: 0, r: 0, dmg: 0, mesh: null })), crates = Array.from({ length: 16 }, () => ({ life: 0, high: false, fx: 0, fz: 0, tx: 0, tz: 0, spin: 0 }));
 const CRATE_AIR = 1.05, laneMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5), new THREE.MeshBasicMaterial({ color: 0xff2438, transparent: true, opacity: 0.4, depthWrite: false, fog: false }));
 laneMesh.visible = false; laneMesh.position.y = 0.1; scene.add(laneMesh);
 for (const q of quakes) { q.mesh = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff8a1c, transparent: true, depthWrite: false, fog: false })); q.mesh.visible = false; scene.add(q.mesh); }
@@ -1300,12 +1300,12 @@ function updateMarcoAttacks(dt) {
     q.life -= dt; q.r += 15 * dt; q.mesh.scale.set(q.r, 1, q.r); q.mesh.material.opacity = Math.min(1, q.life * 2.2) * 0.9; if (q.life <= 0) { q.mesh.visible = false; continue; }
     const dx = hero.x - q.x, dz = hero.z - q.z, l = Math.hypot(dx, dz) || 1; if (Math.abs(l - q.r) < 0.8 && hero.y < 1) hurtHero(q.dmg, dx / l, dz / l, 16); // dash through it, or be in the air
   }
-  for (const c of crates) if (c.life > 0) { c.life -= dt; c.spin += dt * 7; if (c.life <= 0) burst(c.tx, 0.6, c.tz, 16, pick([0x7a3fa0, 0x7ec13a, 0xffc93c]), 9, 0.3); }
+  for (const c of crates) if (c.life > 0) { c.life -= dt; c.spin += dt * 7; if (c.life <= 0) burst(c.tx, 0.6, c.tz, 16, pick(c.high ? [0xd42bd0, 0x35e0ff] : [0x7a3fa0, 0x7ec13a, 0xffc93c]), 9, 0.3); }
 }
 function throwCrate(e) {
   const c = crates.find(o => o.life <= 0); if (!c) return;
   let x = hero.x + hero.vx * 0.7 + rand(-1.5, 1.5), z = hero.z + hero.vz * 0.7 + rand(-1.5, 1.5); const r = Math.hypot(x, z) || 1; if (r > CONFIG.ARENA.radius) { x *= CONFIG.ARENA.radius / r; z *= CONFIG.ARENA.radius / r; }
-  Object.assign(c, { life: CRATE_AIR, fx: e.x + Math.sin(e.yaw) * 1.5, fz: e.z + Math.cos(e.yaw) * 1.5, tx: x, tz: z, spin: rand(TAU) }); addZone(x, z, 3.8, CRATE_AIR, e.def.crateDmg); sfx('throw', 0);
+  Object.assign(c, { life: CRATE_AIR, high: false, fx: e.x + Math.sin(e.yaw) * 1.5, fz: e.z + Math.cos(e.yaw) * 1.5, tx: x, tz: z, spin: rand(TAU) }); addZone(x, z, 3.8, CRATE_AIR, e.def.crateDmg); sfx('throw', 0);
 }
 function setMarco(pose, force = 1) { marco.pose = pose; marco.force = force; }
 // 0 stalk, 1 slam wind-up, 2 charging, 3 recover, 4 charge wind-up, 5 dizzy, 6 throwing crates
@@ -1987,18 +1987,24 @@ function steerBoss(e, dt, rush) {
   if (angry && !e.stage) { e.stage = 1; popup(e.x, midY(e) + 4, e.z, BOSS_ANGRY[e.type], '#ff2438', 44); ring(e.x, e.z, 12, 0xff2438, 0.6); shake(0.6); sfx('boss'); }
   if (e.type === 'marco') { steerMarco(e, dt, { x: ux, z: uz, d: hd }, hurry, angry, face, steer); return; }
   if (e.type === 'santa') {
-    // 0 chase, 1 stomp wind-up, 2 leaping, 3 recover
+    // 0 chase, 1 stomp wind-up, 2 leaping, 3 recover, 4 gift storm, 5 glitched away
     if (e.state === 0) {
-      face(5); steer(ux, uz, hd > 3.6 ? d.speed * hurry : 0);
+      face(6); steer(ux, uz, hd > 3.6 ? d.speed * hurry : 0);
       if (e.timer <= 0) {
-        e.timer = d.special / hurry;
-        if (++e.combo % 2) startLeap(e); else { summonGifts(e); e.timer = d.special * 0.8 / hurry; }
-      } else if (hd < 6 && e.attack <= 0) { e.state = 1; e.stateAt = 0.75 / hurry; addZone(e.x, e.z, d.stomp, e.stateAt, d.dmg); }
-    } else if (e.state === 1) { e.dx = e.dz = 0; e.stateAt -= dt; if (e.stateAt <= 0) { e.lunge = 1; e.state = 3; e.stateAt = 0.55; } }
+        e.timer = d.special / hurry; e.thrown = 0;
+        const move = ['leap', 'glitch', 'storm', 'gifts'][e.combo++ % 4];
+        if (move === 'leap') startLeap(e); else if (move === 'glitch') glitchAway(e); else if (move === 'gifts') summonGifts(e);
+        else { e.state = 4; e.stateAt = 0.35; popup(e.x, 8.5, e.z, 'DOWNLOADING GIFTS...', '#ff7ae8', 34); sfx('chaos'); }
+      } else if (hd < 6.5 && e.attack <= 0) startStomp(e, 0.75 / hurry);
+    } else if (e.state === 1) { e.dx = e.dz = 0; e.stateAt -= dt; if (e.stateAt <= 0) { e.lunge = 1; e.state = 3; e.stateAt = 0.5; addQuake(e.x, e.z, d.quakeDmg); } }
     else if (e.state === 2) {
       e.stateAt -= dt; const t = clamp(1 - e.stateAt / 1.05, 0, 1); e.dx = e.dz = 0; e.x = e.fromX + (e.toX - e.fromX) * t; e.z = e.fromZ + (e.toZ - e.fromZ) * t; e.y = Math.sin(t * Math.PI) * 7; e.vy = 0;
-      if (t >= 1) { e.y = 0; e.lunge = 1; if (angry && !e.again) { e.again = true; startLeap(e); } else { e.again = false; e.state = 3; e.stateAt = 0.8 / hurry; } }
-    } else { e.dx = e.dz = 0; e.stateAt -= dt; if (e.stateAt <= 0) { e.state = 0; e.attack = d.every; } }
+      if (t >= 1) { e.y = 0; e.lunge = 1; if (angry) addQuake(e.x, e.z, d.quakeDmg); if (++e.thrown < (angry ? 3 : 1)) startLeap(e); else { e.state = 3; e.stateAt = 0.75 / hurry; } }
+    } else if (e.state === 4) { // corrupted gifts fall on Sheru, on where he is heading, and all around him
+      e.dx = e.dz = 0; face(6); e.stateAt -= dt; e.lunge = Math.max(e.lunge, 0.55);
+      if (e.stateAt <= 0) { dropGift(e, e.thrown % 3); e.stateAt = 0.21 / hurry; if (++e.thrown >= d.stormGifts * (angry ? 1.4 : 1)) { e.state = 3; e.stateAt = 0.5; } }
+    } else if (e.state === 5) { e.dx = e.dz = 0; e.stateAt -= dt; if (Math.random() < dt * 60) burst(e.x + rand(-1.5, 1.5), rand(0.5, 6), e.z + rand(-1.5, 1.5), 1, pick([0xd42bd0, 0x35e0ff]), 2, 0.34, 0); if (e.stateAt <= 0) glitchBack(e, hurry); }
+    else { e.dx = e.dz = 0; e.stateAt -= dt; if (e.stateAt <= 0) { e.state = 0; e.attack = d.every; } }
     return;
   }
   // Naqli Bhai: 0 circle and throw, 1 dash wind-up, 2 dash, 3 charge Naqli Entry
@@ -2009,6 +2015,18 @@ function steerBoss(e, dt, rush) {
   } else if (e.state === 1) { face(20); e.dx = e.dz = 0; e.toX = ux; e.toZ = uz; if (e.timer <= 0) { e.state = 2; e.timer = 0.45; sfx('dash'); } }
   else if (e.state === 2) { e.dx = e.toX * d.dash; e.dz = e.toZ * d.dash; e.yaw = Math.atan2(e.toX, e.toZ); burst(e.x, 1.4, e.z, 1, 0xff2438, 2, 0.3, 3); if (e.timer <= 0) { if (angry && !e.again) { e.again = true; e.state = 1; e.timer = 0.32; } else { e.again = false; e.state = 0; e.timer = 2 / hurry; } } }
   else { e.dx = e.dz = 0; if (e.timer <= 0) { e.state = 0; e.timer = 2.2 / hurry; e.lunge = 1; burst(e.x, 1, e.z, 40, 0xff2438, 14, 0.32); } }
+}
+function startStomp(e, time) { e.state = 1; e.stateAt = time; addZone(e.x, e.z, e.def.stomp, time, e.def.dmg); }
+function glitchAway(e) { e.state = 5; e.stateAt = 0.6; e.ghost = true; popup(e.x, 7, e.z, 'SANTA.EXE STOPPED', '#35e0ff', 34); sfx('zap', 0); burst(e.x, 3.5, e.z, 50, 0xd42bd0, 11, 0.4, 0); burst(e.x, 3.5, e.z, 50, 0x35e0ff, 11, 0.4, 0); ring(e.x, e.z, 5, 0x35e0ff, 0.4); }
+function glitchBack(e, hurry) { // behind Sheru, wherever there is room, with a stomp already on the way
+  const back = Math.atan2(-hero.aimX, -hero.aimZ); let x = e.x, z = e.z;
+  for (const turn of [0, 0.7, -0.7, 1.4, -1.4, 2.2, -2.2, Math.PI]) { const a = back + turn, r = Math.hypot(x = hero.x + Math.sin(a) * 5, z = hero.z + Math.cos(a) * 5); if (r < CONFIG.ARENA.radius && r > CONFIG.ARENA.treeRadius + e.def.radius + 0.5) break; }
+  e.x = x; e.z = z; e.ghost = false; e.yaw = Math.atan2(hero.x - x, hero.z - z); e.flash = 1; sfx('zap', 0); shake(0.4); burst(x, 3.5, z, 60, 0x35e0ff, 12, 0.4, 0); burst(x, 3.5, z, 40, 0xd42bd0, 12, 0.4, 0); popup(x, 8.5, z, 'HO.', '#ff7ae8', 44); startStomp(e, 0.85 / hurry);
+}
+function dropGift(e, kind) {
+  const c = crates.find(o => o.life <= 0); if (!c) return;
+  const lead = kind === 1 ? 0.9 : 0, a = rand(TAU), off = kind === 2 ? rand(4, 8) : rand(0, 1.2); let x = hero.x + hero.vx * lead + Math.sin(a) * off, z = hero.z + hero.vz * lead + Math.cos(a) * off; const r = Math.hypot(x, z) || 1; if (r > CONFIG.ARENA.radius) { x *= CONFIG.ARENA.radius / r; z *= CONFIG.ARENA.radius / r; }
+  Object.assign(c, { life: CRATE_AIR, high: true, fx: x, fz: z, tx: x, tz: z, spin: rand(TAU) }); addZone(x, z, 3.3, CRATE_AIR, e.def.stormDmg); sfx('throw');
 }
 function startLeap(e) {
   let x = hero.x + hero.vx * 0.45, z = hero.z + hero.vz * 0.45; const r = Math.hypot(x, z) || 1, k = clamp(r, CONFIG.ARENA.treeRadius + 3, CONFIG.ARENA.radius - 1) / r; x *= k; z *= k;
@@ -2244,6 +2262,7 @@ function drawEntities() {
   for (const e of enemies) {
     if (!e.active) continue;
     if (cut.on && !cut.boss && e !== cut.foe && Math.hypot(e.x - camera.position.x, e.z - camera.position.z) < e.def.radius + 2.6) continue; // the scene camera would fly through them
+    if (e.ghost) continue;
     const p = e.phase, sin = Math.sin(p), z = e.size; let rx = 0, rz = 0, ry = e.yaw, y = e.y, sx = 1, sy = 1, ox = 0, act = 0, twist = 0;
     if (e.type === 'elf') { rz = sin * 0.07; y += Math.abs(Math.cos(p)) * 0.13 * e.run; rx = 0.08 + e.lunge * 0.25; act = Math.max(e.lunge, e.run * (0.32 + 0.22 * Math.sin(p * 0.5 + e.uid))); }
     else if (e.type === 'snowman') { const melt = e.hp / e.maxHp; sy = 0.5 + 0.5 * melt; sx = 1.32 - 0.32 * melt; rz = sin * 0.04; rx = e.lunge * 0.15; act = e.lunge; }
@@ -2278,7 +2297,7 @@ function drawEntities() {
     const lens = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z), k = 0.8 * (1 - out / 1.5) * clamp((lens - 2.4) / 1.6, 0, 1); // never in front of the lens
     place(x, y, z, storm.t * 5 + i, a, i + storm.t * 3, k, k, k); cashMesh.setMatrixAt(n++, _m);
   }
-  for (const c of crates) if (c.life > 0 && m < shots.length) { const k = 1 - c.life / CRATE_AIR; place(c.fx + (c.tx - c.fx) * k, 4.5 * (1 - k) + Math.sin(k * Math.PI) * 5 + 0.6, c.fz + (c.tz - c.fz) * k, c.spin, c.spin * 0.7, 0, 3.2, 3.2, 3.2); giftMesh.setMatrixAt(m, _m); giftMesh.setColorAt(m++, _c.set(0x8d4fc4)); }
+  for (const c of crates) if (c.life > 0 && m < shots.length) { const k = 1 - c.life / CRATE_AIR; place(c.fx + (c.tx - c.fx) * k, c.high ? 26 * (1 - k * k) + 0.6 : 4.5 * (1 - k) + Math.sin(k * Math.PI) * 5 + 0.6, c.fz + (c.tz - c.fz) * k, c.spin, c.spin * 0.7, 0, 3.2, 3.2, 3.2); giftMesh.setMatrixAt(m, _m); giftMesh.setColorAt(m++, _c.set(!c.high ? 0x8d4fc4 : Math.sin(c.spin * 5) > 0 ? 0xd42bd0 : 0x35e0ff)); }
   flushPool(cashMesh, n); flushPool(giftMesh, m);
   n = 0; for (const f of fakes) if (f.life > 0) { place(f.x, f.y, f.z, Math.sin(f.spin) * 0.5, Math.atan2(f.vx, f.vz), f.spin * 0.8, 1, 1, 1); fakeMesh.setMatrixAt(n++, _m); } flushPool(fakeMesh, n);
   n = 0; for (const c of coins) if (c.life > 0 && (c.life > 3 || c.life * 6 % 1 > 0.4)) { place(c.x, c.y, c.z, 0, game.time * 5 + c.x, 0, 1, 1, 1); coinMesh.setMatrixAt(n++, _m); } flushPool(coinMesh, n);
