@@ -15,6 +15,10 @@ A funny 3D arcade game that runs in the browser. Protect the giant Christmas tre
 | ![Sheru in white facing his copy in a black suit](docs/naqli-bhai.jpg) | ![Close-up of a grinning, sharp-toothed Santa](docs/uncanny-santa.jpg) |
 | **Naqli Bhai** | **Uncanny Santa** |
 
+![Pacha Marco, a huge green bruiser in a tiny Santa hat, cracking his knuckles](docs/pacha-marco.jpg)
+
+**Pacha Marco**, head of parking enforcement.
+
 ![Mukhathala Sravanan in bronze armour, mace on his shoulder, twirling his moustache](docs/sravanan.jpg)
 
 **Mukhathala Sravanan**, the friend you call when it gets serious.
@@ -64,8 +68,9 @@ Normal enemies can't kill Sheru. They only knock him around and make him drop co
 | Six-fingered elf | Fast and weak, comes in crowds |
 | Melting snowman | Slow and tough, leaves slippery puddles |
 | Spaghetti reindeer | Stops, shakes, then charges in a wobbly line |
-| Naqli Bhai | Boss on waves 3, 8, 13 and so on. "Naqli" means counterfeit: he is a copy of Sheru in a black suit |
-| Uncanny Santa | Boss on waves 5, 10, 15 and so on |
+| Naqli Bhai | Boss on waves 3, 9, 15 and so on. "Naqli" means counterfeit: he is a copy of Sheru in a black suit |
+| Pacha Marco | Boss on waves 5, 11, 17 and so on. Big, green ("pacha") and very serious about parking |
+| Uncanny Santa | Boss on waves 6, 12, 18 and so on |
 
 ### Boss fights
 
@@ -76,11 +81,12 @@ Boss waves are one-on-one duels, each with its own cutscene and music. The bosse
 - Red circles on the ground show where a big attack will land. Leave before they fill up, or dash through the hit.
 - Bosses drop coins as they lose health, and every coin heals Sheru by 1.
 - Giant Bhai works in duels. Sravanan can't end one alone: he takes a quarter of the boss's full health.
-- Below 45% health a boss gets angry: faster, with double leaps or double dashes.
+- Below 45% health a boss gets angry: faster, with double leaps, dashes, charges or shockwaves.
 
 | Boss | Attacks |
 |---|---|
 | Naqli Bhai | Throws fake cash, dashes at you, and charges his own Naqli Entry. Hide behind the tree to block the cash, or shred it with a dash |
+| Pacha Marco | Charges down a red lane, slams the ground so a shockwave rolls outwards (dash through it), and throws crates. Bait his charge into the tree or the edge of the arena: he gets dizzy and takes double damage |
 | Uncanny Santa | Stomps, leaps onto your position, and throws glitchy gifts that explode around you |
 
 ### Upgrades
@@ -141,7 +147,7 @@ index.html       page, styles and menus
 main.js          the whole game; all settings are in CONFIG at the top
 worker.js        Cloudflare Worker proxy for AI Buy Orders
 wrangler.toml    worker settings and rate limit
-models/          the seven 3D models (.glb); Naqli Bhai reuses Sheru's
+models/          the eight 3D models (.glb); Naqli Bhai reuses Sheru's
 sounds/          song clips for the big moments (.mp3, .m4a)
 docs/            README screenshots
 ```
@@ -165,17 +171,17 @@ Useful settings in `CONFIG`:
 | `TOUCH` | Difficulty on phones and tablets; 1 means the same as desktop |
 | `CINEMATICS` | Set to `false` to remove the Gangster Entry, Giant Bhai, Sravanan and defeat scenes |
 | `BOSS_INTRO` | Set to `false` to remove the boss entrance scenes |
-| `WAVES.naqliOn` | When Naqli Bhai appears; -1 removes him |
+| `WAVES.naqliOn`, `WAVES.marcoOn` | When Naqli Bhai and Pacha Marco appear in each set of six waves; -1 removes them |
 | `CLIPS` | Song files and their volumes |
 | `FLEX` | How bendy the characters are: 0 is stiff, 1.4 is rubbery |
 
 ## How it works
 
 - Most models have no skeletons. A vertex shader bends them around joint positions set in `CONFIG.MODELS`, which gives walking, throwing and wobbling at little cost.
-- Mukhathala Sravanan has a real 21-bone skeleton. His poses run through springs, his arms and legs are solved from hand and foot positions, and his shawl is simulated cloth.
+- Mukhathala Sravanan and Pacha Marco have real skeletons. Their poses run through springs, and their arms and legs are solved from hand and foot positions. Sravanan's shawl is simulated cloth, and Marco's belly has its own bone and physics.
 - The cutscenes are played live in the game world with scripted cameras, so there are no video files.
 - Naqli Bhai is Sheru's model with the suit dyed black in the shader.
 - Enemies, projectiles, coins and particles are pooled and instanced, so large crowds need few draw calls.
-- The jingle and sound effects are generated with WebAudio. Five song clips in `sounds/` play for Gangster Entry, Giant Bhai, Sravanan, Naqli Bhai and Uncanny Santa.
+- The jingle and sound effects are generated with WebAudio. Six song clips in `sounds/` play for Gangster Entry, Giant Bhai, Sravanan and the three bosses.
 
 Built with [Three.js](https://threejs.org) and [Claude Code](https://claude.com/claude-code).

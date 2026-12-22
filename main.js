@@ -32,6 +32,7 @@ const CONFIG = {
     reindeer: { hp: 52,  speed: 5.0, dmg: 9,  every: 1.5, radius: 1.2, score: 25,  coins: 2, ult: 5, charge: 16 },
     santa:    { hp: 3200, speed: 5.6, dmg: 20, every: 1.0, radius: 2.8, score: 500, coins: 30, ult: 40, special: 2.4, stomp: 7.5, leap: 6.8, leapDmg: 25, boss: true },
     naqli:    { hp: 2100, speed: 7.5, dmg: 20, every: 1.25, radius: 1.2, score: 400, coins: 24, ult: 35, dash: 32, dashDmg: 11, noteDmg: 4, blast: 9.5, boss: true },
+    marco:    { hp: 3000, speed: 4.6, dmg: 18, every: 1.5, radius: 2.1, score: 450, coins: 28, ult: 38, special: 2.6, slam: 7, quakeDmg: 11, charge: 27, chargeDmg: 22, crateDmg: 13, dizzy: 2, boss: true },
     gift:     { hp: 14,  speed: 0,   dmg: 16, every: 9,   radius: 0.9, score: 5,   coins: 1, ult: 1, fuse: 2.4, blast: 5 },
   },
   DUEL: {                     // boss fights: one on one, the tree is off limits
@@ -40,17 +41,19 @@ const CONFIG = {
     dmgGrowth: 0.08, hpGrowth: 0.1,                 // boss growth per wave after wave 3, on top of the normal wave scaling
   },
   TOUCH: {                    // phones and tablets only; 1 = same as desktop
-    enemyHp: 0.8, bossHp: 0.72, treeDamage: 0.7, heroDamage: 0.65, enemySpeed: 0.88, bossPace: 0.82,
+    enemyHp: 0.85, bossHp: 0.8, treeDamage: 0.8, heroDamage: 0.75, enemySpeed: 0.88, bossPace: 0.82,
     dashCooldown: 0.75, magnet: 1.7,
   },
   MAX_ENEMIES: 60,
-  // Santa comes on waves 5, 10, 15. Naqli Bhai comes naqliOn waves into each set of five: 3, 8, 13. Set naqliOn to -1 to fire him.
-  WAVES: { base: 9, perWave: 5, max: 100, interval: 0.95, intervalStep: 0.07, minInterval: 0.2, hpGrowth: 0.13, hpCompound: 1.06, dmgGrowth: 0.06, speedGrowth: 0.025, bossEvery: 5, naqliOn: 3, shopTime: 10 },
+  // Bosses repeat every bossEvery waves. In each set of six: Naqli Bhai on the 3rd, Pacha Marco on the 5th, Uncanny Santa on the 6th. Use -1 to fire Naqli or Marco.
+  WAVES: { base: 9, perWave: 5, max: 100, interval: 0.95, intervalStep: 0.07, minInterval: 0.2, hpGrowth: 0.13, hpCompound: 1.06, dmgGrowth: 0.06, speedGrowth: 0.025, bossEvery: 6, naqliOn: 3, marcoOn: 5, shopTime: 10 },
   CHAOS: { firstDelay: 11, minGap: 18, maxGap: 25, duration: 12, stackChance: 0.15, surgeMult: 2, stackMult: 3 },
   ULT: { startCharge: 45, radius: 21, damage: 170, slowmo: 0.22, slowTime: 1.15 },
   // Giant Bhai: charges from the same hits and sales as Gangster Entry, but slower (charge 0.5 = twice as long).
   GIANT: { startCharge: 20, charge: 0.5, duration: 12, damage: 2, stomp: 14 },
   // Mukhathala Sravanan: wipes out the whole wave, then rests. Times in seconds of fighting. bossCut = share of a boss's full health.
+  // Pacha Marco has a real skeleton, like Sravanan.
+  MARCO: { file: 'marco.glb', height: 5.6 },
   ALLY: { file: 'sravanan.glb', height: 4.4, firstWait: 45, cooldown: 100, bossCut: 0.25 },
   BUY: { cost: 15, costStep: 5, startCoins: 30, duration: 32, maxChars: 40 },
   CINEMATICS: true,           // false = Gangster Entry, giant mode and Sravanan happen instantly
@@ -60,6 +63,7 @@ const CONFIG = {
     giant: { file: 'giant_mode.mp3',     volume: 0.85 },
     santa: { file: 'santa_boss.mp3',     volume: 0.85 },
     naqli: { file: 'naqli_entry.mp3',    volume: 0.9 },
+    marco: { file: 'marco.mp3',          volume: 0.85, loopFrom: 5.65, loopTo: 20.05 }, // the quiet intro plays once, then the loud part repeats on the beat
     sravanan: { file: 'sravanan_fire.m4a', volume: 0.95, from: 73.98, length: 18 }, // from: chosen so the big hit at 76.03s falls on his landing
   },
   COINS: { magnet: 4 },
@@ -371,9 +375,14 @@ function installModel(name, source, rig) {
 // The built-in cast is installed first, so the game is playable at once. Each GLB replaces its stand-in when it arrives.
 function loadAssets() {
   for (const name in CONFIG.MODELS) installModel(name, proceduralParts(name), BUILTIN_RIGS[name]);
-  buildAllyStandIn();
+  buildAllyStandIn(); buildMarcoStandIn();
   if (!CONFIG.USE_GLB_MODELS) return;
   const loader = new GLTFLoader();
+  loader.loadAsync('./models/' + CONFIG.MARCO.file).then(gltf => {
+    for (const k in MARCO_JOINTS) if (!gltf.scene.getObjectByName(k)) throw new Error('bone ' + k);
+    gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; marcoSkin = o.material; marcoSkin.emissiveMap = marcoSkin.map; marcoSkin.emissive.set(0xffffff); marcoSkin.emissiveIntensity = 0.3; });
+    installMarco(gltf.scene, k => gltf.scene.getObjectByName(k));
+  }).catch(() => console.info(`[models] ${CONFIG.MARCO.file} not available, using the built-in Marco`));
   loader.loadAsync('./models/' + CONFIG.ALLY.file).then(gltf => {
     for (const k in ALLY_JOINTS) if (!gltf.scene.getObjectByName(k)) throw new Error('bone ' + k);
     gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; const m = o.material; if (m.map) { m.emissiveMap = m.map; m.emissive.set(0xffffff); m.emissiveIntensity = 0.34; } });
@@ -404,12 +413,17 @@ const allyRoot = new THREE.Group(), allyBody = new THREE.Group(), allyRest = {},
 for (const k in ALLY_JOINTS) allyRest[k] = new THREE.Vector3(...ALLY_JOINTS[k].slice(1));
 allyRoot.add(allyBody); allyRoot.visible = false; scene.add(allyRoot);
 function installAlly(object, find) { allyBody.clear(); allyBody.add(object); allyBody.scale.setScalar(CONFIG.ALLY.height); for (const k in ALLY_JOINTS) bones[k] = find(k); }
+// Bare joints for a low-poly stand-in, plus a helper that hangs primitives on them.
+function jointTree(joints, rest) {
+  const nodes = {}, root = new THREE.Group();
+  for (const k in joints) { const parent = joints[k][0]; nodes[k] = new THREE.Object3D(); nodes[k].position.copy(rest[k]); if (parent) nodes[k].position.sub(rest[parent]); (parent ? nodes[parent] : root).add(nodes[k]); }
+  const put = (k, list) => { const mesh = new THREE.Mesh(mergeGeometries(list).translate(-rest[k].x, -rest[k].y, -rest[k].z), lowPoly); mesh.castShadow = true; mesh.frustumCulled = false; nodes[k].add(mesh); return mesh; };
+  return { nodes, root, put };
+}
+function limb(a, b, r, color) { const d = b.clone().sub(a), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()), 'YXZ'); return prim(CYL, color, (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, e.x, e.y, e.z, r, d.length(), r); }
 // Low-poly stand-in on the same skeleton, used until the real model arrives or if it is missing.
 function buildAllyStandIn() {
-  const nodes = {}, root = new THREE.Group(), R = allyRest, skin = 0xb97b52, bronze = 0xb08840, red = 0x8c1524;
-  for (const k in ALLY_JOINTS) { const parent = ALLY_JOINTS[k][0]; nodes[k] = new THREE.Object3D(); nodes[k].position.copy(R[k]); if (parent) nodes[k].position.sub(R[parent]); (parent ? nodes[parent] : root).add(nodes[k]); }
-  const put = (k, list) => { const mesh = new THREE.Mesh(mergeGeometries(list).translate(-R[k].x, -R[k].y, -R[k].z), lowPoly); mesh.castShadow = true; mesh.frustumCulled = false; nodes[k].add(mesh); };
-  const limb = (a, b, r, color) => { const d = b.clone().sub(a), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()), 'YXZ'); return prim(CYL, color, (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, e.x, e.y, e.z, r, d.length(), r); };
+  const { nodes, root, put } = jointTree(ALLY_JOINTS, allyRest), R = allyRest, skin = 0xb97b52, bronze = 0xb08840, red = 0x8c1524;
   put('hips', [prim(CYL, red, 0, 0.5, 0, 0, 0, 0, 0.11, 0.2, 0.09), prim(BALL, 0xffc93c, -0.03, 0.59, 0.09, 0, 0, 0, 0.045, 0.045, 0.02)]); put('spine', [prim(CYL, bronze, 0, 0.68, 0, 0, 0, 0, 0.085, 0.1, 0.07)]);
   put('chest', [prim(BOX, bronze, 0, 0.77, 0, 0, 0, 0, 0.21, 0.14, 0.13), prim(BALL, bronze, 0.11, 0.81, 0, 0, 0, 0, 0.06, 0.035, 0.06)]);
   put('head', [prim(CYL, skin, 0, 0.86, 0.005, 0, 0, 0, 0.032, 0.06, 0.032), prim(BALL, skin, 0, 0.92, 0.02, 0, 0, 0, 0.052, 0.062, 0.056), prim(BALL, 0x15100e, 0, 0.955, 0.005, 0, 0, 0, 0.06, 0.045, 0.062), prim(BOX, 0x15100e, 0, 0.9, 0.075, 0, 0, 0, 0.055, 0.009, 0.01), prim(BOX, 0xe0202a, 0, 0.945, 0.074, 0, 0, 0, 0.006, 0.022, 0.008)]);
@@ -418,6 +432,27 @@ function buildAllyStandIn() {
   put('mace', [limb(at(-0.07), at(MACE_HEAD), 0.014, bronze), prim(BALL, 0xc79a4a, knob.x, knob.y, knob.z, 0, 0, 0, 0.08, 0.08, 0.08), limb(knob, tip, 0.018, 0xffc93c)]);
   put('shawl1', [limb(R.shawl1, R.shawl2, 0.03, red)]); put('shawl2', [limb(R.shawl2, R.shawl3, 0.036, red)]); put('shawl3', [limb(R.shawl3, new THREE.Vector3(-0.18, 0.29, 0.06), 0.042, red)]);
   installAlly(root, k => nodes[k]);
+}
+
+/* ---- Pacha Marco: joints match the bones in marco.glb. He was modelled with his arms straight out ---- */
+const MARCO_JOINTS = {
+  hips: [null, 0, 0.42, -0.01], spine: ['hips', 0, 0.52, 0], chest: ['spine', 0, 0.62, -0.01], belly: ['spine', 0, 0.49, 0.05], neck: ['chest', 0, 0.81, 0], head: ['neck', 0, 0.87, 0.04],
+  armR: ['chest', -0.2, 0.765, -0.07], foreR: ['armR', -0.43, 0.735, -0.075], handR: ['foreR', -0.61, 0.735, -0.08], fingersR: ['handR', -0.755, 0.737, -0.065], tipsR: ['fingersR', -0.811, 0.74, -0.065], armL: ['chest', 0.2, 0.765, -0.07], foreL: ['armL', 0.43, 0.735, -0.075], handL: ['foreL', 0.61, 0.735, -0.08], fingersL: ['handL', 0.755, 0.737, -0.065], tipsL: ['fingersL', 0.811, 0.74, -0.065],
+  thighR: ['hips', -0.095, 0.38, -0.03], shinR: ['thighR', -0.082, 0.2, -0.02], footR: ['shinR', -0.09, 0.05, -0.03], thighL: ['hips', 0.095, 0.38, -0.03], shinL: ['thighL', 0.082, 0.2, -0.02], footL: ['shinL', 0.09, 0.05, -0.03],
+};
+const marcoRoot = new THREE.Group(), marcoBody = new THREE.Group(), marcoRig = { joints: MARCO_JOINTS, rest: {}, bones: {}, q: {}, p: {} }; let marcoSkin = null;
+for (const k in MARCO_JOINTS) { marcoRig.rest[k] = new THREE.Vector3(...MARCO_JOINTS[k].slice(1)); marcoRig.q[k] = new THREE.Quaternion(); marcoRig.p[k] = new THREE.Vector3(); }
+marcoRoot.add(marcoBody); marcoRoot.visible = false; scene.add(marcoRoot);
+function installMarco(object, find) {
+  marcoBody.clear(); marcoBody.add(object); marcoBody.scale.setScalar(CONFIG.MARCO.height); for (const k in MARCO_JOINTS) marcoRig.bones[k] = find(k);
+  const head = marcoRig.rest.head, hat = new THREE.Mesh(mergeGeometries(santaHat(0.985, 0.05, 0.12, 0.05)).translate(-head.x, -head.y, -head.z), lowPoly); hat.rotation.z = 0.16; hat.castShadow = true; hat.frustumCulled = false; marcoRig.bones.head.add(hat); // two sizes too small
+}
+function buildMarcoStandIn() {
+  const R = marcoRig.rest, { nodes, root, put } = jointTree(MARCO_JOINTS, R), green = 0x7fa53a, jeans = 0x5a2f70;
+  put('hips', [prim(CYL, jeans, 0, 0.39, -0.01, 0, 0, 0, 0.17, 0.12, 0.15)]); put('belly', [prim(BALL, green, 0, 0.5, 0.02, 0, 0, 0, 0.19, 0.17, 0.17)]); put('chest', [prim(BALL, green, 0, 0.7, -0.03, 0, 0, 0, 0.22, 0.14, 0.17)]);
+  put('head', [prim(BALL, green, 0, 0.89, 0.08, 0, 0, 0, 0.075, 0.08, 0.09), prim(BALL, 0x1d4a24, 0, 0.96, 0.05, 0, 0, 0, 0.07, 0.045, 0.08), prim(BOX, 0x33501a, 0, 0.87, 0.165, 0, 0, 0, 0.09, 0.012, 0.02), prim(BALL, 0xffffff, -0.025, 0.925, 0.155, 0, 0, 0, 0.014, 0.012, 0.01), prim(BALL, 0xffffff, 0.025, 0.925, 0.155, 0, 0, 0, 0.014, 0.012, 0.01)]);
+  for (const s of ['R', 'L']) { put('arm' + s, [limb(R['arm' + s], R['fore' + s], 0.07, green)]); put('fore' + s, [limb(R['fore' + s], R['hand' + s], 0.06, green)]); put('hand' + s, [prim(BALL, green, R['hand' + s].x * 1.06, 0.735, -0.08, 0, 0, 0, 0.055, 0.045, 0.06)]); put('fingers' + s, [prim(BOX, green, R['fingers' + s].x * 1.035, 0.737, -0.065, 0, 0, 0, 0.055, 0.035, 0.12)]); put('tips' + s, [prim(BOX, green, R['tips' + s].x * 1.03, 0.74, -0.065, 0, 0, 0, 0.05, 0.032, 0.11)]); put('thigh' + s, [limb(R['thigh' + s], R['shin' + s], 0.075, jeans)]); put('shin' + s, [limb(R['shin' + s], R['foot' + s], 0.055, jeans)]); put('foot' + s, [prim(BOX, green, R['foot' + s].x, 0.025, 0.03, 0, 0, 0, 0.1, 0.05, 0.19)]); }
+  installMarco(root, k => nodes[k]);
 }
 
 /* ---- Ornaments: spots are found by shooting rays at whatever tree is installed ---- */
@@ -631,7 +666,7 @@ function initAudio() {
 }
 /* ---- Song clips: Gangster Entry, giant mode and the bosses ---- */
 async function loadClip(name) {
-  const c = audio.ctx, { file, volume, from, length } = CONFIG.CLIPS[name];
+  const c = audio.ctx, { file, volume, from, length, loopFrom, loopTo } = CONFIG.CLIPS[name];
   try {
     const res = await fetch('./sounds/' + file);
     if (!res.ok) throw new Error(String(res.status));
@@ -645,14 +680,14 @@ async function loadClip(name) {
     let sum = 0, n = 0, first = -1;
     for (let i = 0; i < d.length; i += 8) { sum += d[i] * d[i]; n++; if (first < 0 && Math.abs(d[i]) > 0.015) first = i; }
     // Even out loudness between files, and skip silence at the start so the clip lands on the action.
-    audio.clips[name] = { buffer, gain: null, source: null, level: volume * clamp(0.3 / Math.sqrt(sum / n || 1), 0.3, 2.5), start: length ? 0 : Math.max(0, first / buffer.sampleRate - 0.02) };
+    audio.clips[name] = { buffer, gain: null, source: null, level: volume * clamp(0.3 / Math.sqrt(sum / n || 1), 0.3, 2.5), start: length ? 0 : Math.max(0, first / buffer.sampleRate - 0.02), loopFrom, loopTo };
   } catch { console.info(`[sounds] ${file} not available, using the built-in sound`); }
 }
 function playClip(name, loop) {
   const clip = audio.clips[name], t = audio.ctx.currentTime;
   stopClip(name, 0.03);
   const source = clip.source = audio.ctx.createBufferSource();
-  source.buffer = clip.buffer; source.loop = loop; source.loopStart = clip.start;
+  source.buffer = clip.buffer; source.loop = loop; source.loopStart = clip.loopFrom ?? clip.start; source.loopEnd = clip.loopTo ?? clip.buffer.duration;
   source.onended = () => { if (clip.source === source) clip.source = null; };
   clip.gain = audio.ctx.createGain(); clip.gain.gain.setValueAtTime(loop ? 0 : clip.level, t); clip.gain.connect(audio.out);
   source.connect(clip.gain); source.start(t, clip.start);
@@ -667,14 +702,14 @@ function stopClip(name, fade = 0.5) {
 // then the song underneath comes back: Sravanan or Gangster Entry, then giant mode, then the boss theme, then the jingle.
 function updateClips() {
   if (!audio.ctx) return;
-  const { entry, giant: big, santa, naqli, sravanan } = audio.clips, live = game.state === 'play' && game.dying <= 0;
-  const want = { giant: live && giant.on, santa: live && wave.boss?.type === 'santa', naqli: live && wave.boss?.type === 'naqli' };
+  const { entry, giant: big, santa, naqli, marco, sravanan } = audio.clips, live = game.state === 'play' && game.dying <= 0;
+  const want = { giant: live && giant.on, santa: live && wave.boss?.type === 'santa', naqli: live && wave.boss?.type === 'naqli', marco: live && wave.boss?.type === 'marco' };
   for (const name in want) { const clip = audio.clips[name]; if (!clip) continue; if (want[name] && !clip.source) playClip(name, true); else if (!want[name]) stopClip(name); }
   if (!live) { stopClip('entry', 0.8); stopClip('sravanan', 0.8); }
   const t = audio.ctx.currentTime, fadeTo = (param, value) => param.setTargetAtTime(value, t, 0.09);
-  const boss = santa?.source ? santa : naqli?.source ? naqli : null, power = sravanan?.source ? sravanan : entry?.source ? entry : big?.source ? big : null;
+  const boss = [santa, naqli, marco].find(clip => clip?.source), power = sravanan?.source ? sravanan : entry?.source ? entry : big?.source ? big : null;
   const top = cut.on && (cut.boss || cut.kind === 'outbid') ? boss || power : power || boss;
-  for (const clip of [big, santa, naqli]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
+  for (const clip of [big, santa, naqli, marco]) if (clip?.source) fadeTo(clip.gain.gain, clip === top ? clip.level : 0);
   fadeTo(audio.music.gain, top || (cut.on && cut.kind === 'ally') ? 0 : 0.42);
 }
 // Freezes every sound in place while the game is paused, so songs carry on where they stopped.
@@ -751,7 +786,7 @@ const tree = { hp: 1, maxHp: 1, shake: 0, sqz: 0, opacity: 1, yaw: Math.PI };
 const mods = { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 };
 const stats = { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null };
 
-const enemies = Array.from({ length: CONFIG.MAX_ENEMIES + 30 }, () => ({ active: false, type: 'elf', def: CONFIG.ENEMIES.elf, uid: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, hp: 1, maxHp: 1, yaw: 0, phase: 0, flash: 0, freeze: 0, attack: 0, lunge: 0, state: 0, timer: 0, dx: 0, dz: 1, size: 1, stomped: 0, run: 0, lag: 0, lagV: 0, bow: 0, bowV: 0, hand: 1, combo: 0, stage: 0, again: false, stateAt: 0, fromX: 0, fromZ: 0, toX: 0, toZ: 0 }));
+const enemies = Array.from({ length: CONFIG.MAX_ENEMIES + 30 }, () => ({ active: false, type: 'elf', def: CONFIG.ENEMIES.elf, uid: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, kz: 0, hp: 1, maxHp: 1, yaw: 0, phase: 0, flash: 0, freeze: 0, attack: 0, lunge: 0, state: 0, timer: 0, dx: 0, dz: 1, size: 1, stomped: 0, run: 0, lag: 0, lagV: 0, bow: 0, bowV: 0, hand: 1, combo: 0, stage: 0, again: false, stateAt: 0, fromX: 0, fromZ: 0, toX: 0, toZ: 0, thrown: 0, let: false, second: 0 }));
 let nextUid = 1, aliveCount = 0;
 const shots = Array.from({ length: CONFIG.FX.projectiles }, () => ({ life: 0, kind: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dmg: 0, target: null, uid: 0, size: 1, spin: 0 }));
 const specials = Array.from({ length: 26 }, () => ({ life: 0, b: 'pierce', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dmg: 0, target: null, uid: 0, hits: new Map(), n: 0, t: 0, phase: 0, group: null }));
@@ -864,7 +899,7 @@ function spawnEnemy(type, x, z) {
   const def = CONFIG.ENEMIES[type], W = CONFIG.WAVES, growth = (1 + (wave.n - 1) * W.hpGrowth) * Math.pow(W.hpCompound, wave.n - 1);
   e.active = true; e.type = type; e.def = def; e.uid = nextUid++; e.x = x; e.z = z; e.y = 0; e.vx = e.vy = e.vz = e.kx = e.kz = 0;
   e.hp = e.maxHp = def.hp * (type === 'gift' ? 1 : growth) * (def.boss ? 1 + Math.max(0, wave.n - 3) * CONFIG.DUEL.hpGrowth : 1) * ease(def.boss ? 'bossHp' : 'enemyHp'); e.phase = rand(TAU); e.flash = e.freeze = e.lunge = 0; e.attack = rand(0.2, 0.6);
-  e.state = 0; e.combo = e.stage = 0; e.again = false; e.hand = 1; if (def.boss) e.dx = e.dz = 0; e.timer = def.boss ? 2.5 : type === 'gift' ? def.fuse : rand(0.4, 1.4); e.size = type === 'elf' ? rand(0.88, 1.15) : 1; e.stomped = 0;
+  e.state = 0; e.combo = e.stage = e.second = 0; e.again = e.let = false; e.hand = 1; if (def.boss) e.dx = e.dz = 0; e.timer = def.boss ? 2.5 : type === 'gift' ? def.fuse : rand(0.4, 1.4); e.size = type === 'elf' ? rand(0.88, 1.15) : 1; e.stomped = 0;
   e.run = e.lag = e.lagV = e.bow = e.bowV = 0; e.yaw = Math.atan2(-x, -z); aliveCount++;
   return e;
 }
@@ -875,9 +910,12 @@ function charge(points) {
   hero.ult = Math.min(100, hero.ult + points); if (!giant.on) giant.charge = Math.min(100, giant.charge + points * CONFIG.GIANT.charge);
 }
 const scoreMult = () => chaos.active.length > 1 ? CONFIG.CHAOS.stackMult : chaos.on.surge ? CONFIG.CHAOS.surgeMult : 1;
-const midY = e => e.y + (e.type === 'santa' ? 3.4 : e.type === 'naqli' ? 2.1 : e.type === 'gift' ? 0.7 : 1.3);
+const heightOf = type => type === 'marco' ? CONFIG.MARCO.height : CONFIG.MODELS[type]?.height ?? 1.4;
+const tallTarget = e => e.type === 'santa' || e.type === 'marco';
+const midY = e => e.y + (e.type === 'santa' ? 3.4 : e.type === 'naqli' ? 2.1 : e.type === 'marco' ? 2.9 : e.type === 'gift' ? 0.7 : 1.3);
 function damageEnemy(e, dmg, dirX, dirZ, knock, color = '#fff') {
   if (!e.active || stats.lostTo || game.dying > 0) return; // the fight is already lost
+  if (e.type === 'marco' && e.state === 5) dmg *= 2; // dizzy
   e.hp -= dmg; e.flash = 1; e.lagV += rand(-1.6, 1.6); e.bowV -= Math.min(7, 1.5 + dmg * 0.06);
   const resist = e.def.boss ? 0.07 : e.type === 'snowman' ? 0.4 : 1;
   const lift = chaos.on.gravity ? 1.8 : 1;
@@ -911,7 +949,7 @@ function killEnemy(e) {
   if (d.boss) {
     if (wave.boss === e) endDuel();
     slowmo(0.18, 1.5); shake(1); sfx('boom'); ring(e.x, e.z, 20, 0xffc93c, 1.2); ring(e.x, e.z, 13, 0xd42bd0, 0.8);
-    burst(e.x, 4, e.z, 90, 0xffd23c, 17, 0.4); if (e.type === 'santa') announce('Santa: acquired', 'He is your regional manager now'); else announce('Fake returned', 'There is only one Bhai');
+    burst(e.x, 4, e.z, 90, 0xffd23c, 17, 0.4); announce(...BOSS_BEATEN[e.type]);
     for (const f of fakes) f.life = 0;
     for (const g of enemies) if (g.active && g.type === 'gift') killEnemy(g);
   } else hitstop(0.018);
@@ -945,7 +983,7 @@ function hangOrnament(e) {
   if (ornaments.length < CONFIG.ORNAMENT.max) { o = { spot: freeSpots.pop(), sx: 0, sy: 0, sz: 0, t: 0, size: 1, dirty: true }; ornaments.push(o); } else o = pick(ornaments);
   const s = Math.sin(tree.yaw), c = Math.cos(tree.yaw); o.sx = c * e.x - s * e.z; o.sy = midY(e); o.sz = s * e.x + c * e.z; // world to tree space
   o.t = 0; o.size = e.def.boss ? 0.55 : rand(0.27, 0.4); o.dirty = true;
-  const colors = { elf: [0x35d45a, 0xff3b4f], snowman: [0xffffff, 0x6cc6ff], reindeer: [0xffb21a, 0xff6a2a], santa: [0xff2ad0, 0x35e0ff], naqli: [0x2a2433, 0xffc21a] }[e.type];
+  const colors = { elf: [0x35d45a, 0xff3b4f], snowman: [0xffffff, 0x6cc6ff], reindeer: [0xffb21a, 0xff6a2a], santa: [0xff2ad0, 0x35e0ff], naqli: [0x2a2433, 0xffc21a], marco: [0x7ec13a, 0x7a3fa0] }[e.type];
   ornamentMesh.setColorAt(ornaments.indexOf(o), _c.set(pick(colors))); ornamentMesh.instanceColor.needsUpdate = true;
   if (++stats.hung > CONFIG.ORNAMENT.max) return; // a full tree still swaps ornaments, but the buffs stop
   if (stats.hung % 2) { tree.maxHp += CONFIG.ORNAMENT.hp * 2; tree.hp += CONFIG.ORNAMENT.hp * 2; } else mods.fire += CONFIG.ORNAMENT.fire * 2;
@@ -980,6 +1018,7 @@ function hurtHero(base, dx, dz, force, grace = 0.85) {
     for (const list of [shots, specials, fakes, coins]) for (const o of list) o.life = 0;
     for (const o of specials) o.group.visible = false;
     for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
+    clearMarcoAttacks();
     burst(hero.x, 2, hero.z, 90, 0x54d67a, 15, 0.34);
     if (CONFIG.CINEMATICS) startDefeat(); else { game.dying = 1.6; slowmo(0.2, 1.5); announce('Outbid!', BOSS_CARDS[wave.boss.type].name + ' owns the North Pole now'); }
   }
@@ -1051,28 +1090,34 @@ for (const k of POSE_KEYS) { ally.cur[k] = [...POSES.stand[k]]; ally.vel[k] = [0
 const jointQ = {}, jointP = {}; for (const k in ALLY_JOINTS) { jointQ[k] = new THREE.Quaternion(); jointP[k] = new THREE.Vector3(); }
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3(), _q2 = new THREE.Quaternion(), CLOTH = [0.12, 0.141, 0.135], WHIRL = new THREE.Vector3();
 const euler = (q, r) => q.setFromEuler(_e.set(r[0], r[1], r[2]));
-function setJoint(k, q) { const parent = ALLY_JOINTS[k][0]; jointQ[k].copy(q); bones[k].quaternion.copy(q); if (parent) bones[k].quaternion.premultiply(_q2.copy(jointQ[parent]).invert()); }
-function placeJoint(k) { const parent = ALLY_JOINTS[k][0]; jointP[k].copy(allyRest[k]).sub(allyRest[parent]).applyQuaternion(jointQ[parent]).add(jointP[parent]); }
+let rig = { joints: ALLY_JOINTS, rest: allyRest, bones, q: jointQ, p: jointP }; // the skeleton being posed right now
+const allyRig = rig;
+function setJoint(k, q) { const parent = rig.joints[k][0]; rig.q[k].copy(q); rig.bones[k].quaternion.copy(q); if (parent) rig.bones[k].quaternion.premultiply(_q2.copy(rig.q[parent]).invert()); }
+function placeJoint(k) { const parent = rig.joints[k][0]; rig.p[k].copy(rig.rest[k]).sub(rig.rest[parent]).applyQuaternion(rig.q[parent]).add(rig.p[parent]); }
 function aim(k, from, to, direction) { // turn a joint so its child points along direction, without extra twist
-  const parent = jointQ[ALLY_JOINTS[k][0]]; _n.copy(allyRest[to]).sub(allyRest[from]).normalize().applyQuaternion(parent); _q.setFromUnitVectors(_n, direction).multiply(parent); setJoint(k, _q);
+  const parent = rig.q[rig.joints[k][0]]; _n.copy(rig.rest[to]).sub(rig.rest[from]).normalize().applyQuaternion(parent); _q.setFromUnitVectors(_n, direction).multiply(parent); setJoint(k, _q);
 }
 function solveLimb(upper, lower, end, target, pole) { // two-bone reach
-  placeJoint(upper); const l1 = allyRest[upper].distanceTo(allyRest[lower]), l2 = allyRest[lower].distanceTo(allyRest[end]);
-  _a.fromArray(target).sub(jointP[upper]); const d = clamp(_a.length(), Math.abs(l1 - l2) + 0.004, l1 + l2 - 0.002); _a.normalize();
+  placeJoint(upper); const l1 = rig.rest[upper].distanceTo(rig.rest[lower]), l2 = rig.rest[lower].distanceTo(rig.rest[end]);
+  _a.fromArray(target).sub(rig.p[upper]); const d = clamp(_a.length(), Math.abs(l1 - l2) + 0.004, l1 + l2 - 0.002); _a.normalize();
   const along = (l1 * l1 + d * d - l2 * l2) / (2 * d), out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
-  _b.fromArray(pole).addScaledVector(_a, -_b.dot(_a)).normalize(); jointP[lower].copy(jointP[upper]).addScaledVector(_a, along).addScaledVector(_b, out); jointP[end].copy(jointP[upper]).addScaledVector(_a, d);
-  aim(upper, upper, lower, _d.copy(jointP[lower]).sub(jointP[upper]).normalize()); aim(lower, lower, end, _d.copy(jointP[end]).sub(jointP[lower]).normalize());
+  _b.fromArray(pole).addScaledVector(_a, -_b.dot(_a)).normalize(); rig.p[lower].copy(rig.p[upper]).addScaledVector(_a, along).addScaledVector(_b, out); rig.p[end].copy(rig.p[upper]).addScaledVector(_a, d);
+  aim(upper, upper, lower, _d.copy(rig.p[lower]).sub(rig.p[upper]).normalize()); aim(lower, lower, end, _d.copy(rig.p[end]).sub(rig.p[lower]).normalize());
 }
 function snapAlly(pose) { for (const k of POSE_KEYS) { const to = pose[k] || POSES.stand[k]; for (let i = 0; i < 3; i++) { ally.cur[k][i] = to[i]; ally.vel[k][i] = 0; } } ally.trail.length = 0; poseAlly(); for (let i = 0; i < 3; i++) { ally.cloth[i].p.copy(jointP.shawl1).multiplyScalar(CONFIG.ALLY.height); ally.cloth[i].p.y -= (i + 1) * 0.5; allyRoot.localToWorld(ally.cloth[i].p); ally.cloth[i].v.set(0, 0, 0); } }
-function moveAlly(pose, dt, force = 1) {
-  const steps = Math.max(1, Math.ceil(dt / 0.008)), h = dt / steps, c = ally.cur, v = ally.vel;
-  for (let n = 0; n < steps; n++) for (const k of POSE_KEYS) {
-    const to = pose[k] || POSES.stand[k], stiff = SPRING[k][0] * force, drag = 2 * Math.sqrt(stiff) * SPRING[k][1];
+function springPose(body, pose, base, springs, dt, force) {
+  const steps = Math.max(1, Math.ceil(dt / 0.008)), h = dt / steps, c = body.cur, v = body.vel;
+  for (let n = 0; n < steps; n++) for (const k in base) {
+    const to = pose[k] || base[k], stiff = springs[k][0] * force, drag = 2 * Math.sqrt(stiff) * springs[k][1];
     for (let i = 0; i < 3; i++) { v[k][i] += ((to[i] - c[k][i]) * stiff - v[k][i] * drag) * h; c[k][i] += v[k][i] * h; }
   }
+}
+function moveAlly(pose, dt, force = 1) {
+  springPose(ally, pose, POSES.stand, SPRING, dt, force);
   poseAlly(); swingCloth(dt);
 }
 function poseAlly() {
+  rig = allyRig;
   const c = ally.cur, breathe = Math.sin(game.real * 2.1) * 0.012;
   allyRoot.position.set(ally.x, ally.y, ally.z); allyRoot.rotation.set(0, ally.yaw + ally.spin, 0); allyRoot.updateMatrixWorld(true);
   jointP.hips.copy(allyRest.hips); jointP.hips.x += c.hips[0]; jointP.hips.y += c.hips[1]; jointP.hips.z += c.hips[2]; bones.hips.position.copy(jointP.hips); setJoint('hips', euler(_q, c.hipR));
@@ -1086,7 +1131,7 @@ function poseAlly() {
   setJoint('footR', euler(_q, [clamp((c.fr[1] - 0.06) * 4, 0, 0.9), 0, 0])); setJoint('footL', euler(_q, [clamp((c.fl[1] - 0.06) * 4, 0, 0.9), 0, 0]));
 }
 function swingCloth(dt) { // three weighted points hanging from the forearm, kept outside his body
-  const H = CONFIG.ALLY.height, steps = Math.max(1, Math.ceil(dt / 0.01)), h = dt / steps; placeJoint('shawl1');
+  rig = allyRig; const H = CONFIG.ALLY.height, steps = Math.max(1, Math.ceil(dt / 0.01)), h = dt / steps; placeJoint('shawl1');
   const anchor = allyRoot.localToWorld(_a.copy(jointP.shawl1).multiplyScalar(H));
   for (let n = 0; n < steps; n++) { let up = anchor; for (let i = 0; i < 3; i++) {
     const q = ally.cloth[i], w = game.real * 3 + i; q.v.y -= 15 * h; q.v.x += Math.sin(w) * 1.6 * h; q.v.z += Math.cos(w * 0.8) * 1.6 * h; q.v.multiplyScalar(1 - 1.7 * h); _b.copy(q.p); q.p.addScaledVector(q.v, h);
@@ -1190,6 +1235,107 @@ function updateAlly(dt) { // after the scene he shoulders the mace, nods, and go
   if (t > 2.6) hideAlly();
 }
 
+/* ---- Pacha Marco: movement. Same springs as Sravanan, plus a belly with a mind of its own ---- */
+const MARCO_POSES = {
+  stand:  { hips: [0, -0.01, 0], hipR: [0, 0, 0], spine: [0.05, 0, 0], chest: [0.02, 0, 0], head: [0, 0, 0], wr: [-0.4, 0.42, 0.06], wl: [0.4, 0.42, 0.06], pr: [-1, 0.1, -0.7], pl: [1, 0.1, -0.7], fr: [-0.105, 0.05, -0.03], fl: [0.105, 0.05, -0.03], fist: [0.55, 0.55, 0], turn: [0, 0, 0] },
+  raise:  { hips: [0, 0.015, -0.03], spine: [-0.15, 0, 0], chest: [-0.25, 0, 0], head: [0.25, 0, 0], wr: [-0.13, 1.13, 0.0], wl: [0.13, 1.13, 0.0], pr: [-1, 0, 0.3], pl: [1, 0, 0.3], fist: [1, 1, 0] },
+  slam:   { hips: [0, -0.1, 0.03], hipR: [0.2, 0, 0], spine: [0.35, 0, 0], chest: [0.35, 0, 0], head: [-0.4, 0, 0], wr: [-0.13, 0.13, 0.4], wl: [0.13, 0.13, 0.4], pr: [-1, 0.2, 0], pl: [1, 0.2, 0], fr: [-0.15, 0.05, -0.08], fl: [0.15, 0.05, -0.02], fist: [1, 1, 0] },
+  crouch: { hips: [0, -0.08, -0.05], hipR: [0.35, 0, 0], spine: [0.35, 0, 0], chest: [0.2, 0, 0], head: [-0.65, 0, 0], wr: [-0.36, 0.32, 0.22], wl: [0.36, 0.32, 0.22], fr: [-0.13, 0.05, -0.16], fl: [0.13, 0.05, 0.05], fist: [1, 1, 0] },
+  bull:   { hips: [0, -0.05, 0.03], hipR: [0.35, 0, 0], spine: [0.35, 0, 0], chest: [0.25, 0, 0], head: [-0.75, 0, 0], wr: [-0.42, 0.5, -0.26], wl: [0.42, 0.5, -0.26], fist: [1, 1, 0] },
+  dizzy:  { hips: [0, -0.07, -0.03], spine: [-0.05, 0, 0], chest: [-0.1, 0, 0], head: [0.25, 0, 0.2], wr: [-0.17, 0.93, 0.12], wl: [0.17, 0.93, 0.12], pr: [-1, -0.1, 0.2], pl: [1, -0.1, 0.2], fr: [-0.14, 0.05, 0.03], fl: [0.13, 0.05, -0.08], fist: [0.2, 0.2, 0] },
+  lift:   { hips: [0, 0, -0.02], spine: [-0.1, -0.2, 0], chest: [-0.15, -0.35, 0], head: [0, 0.4, 0], wr: [-0.3, 1.06, -0.16], wl: [0.36, 0.72, 0.24], pr: [-1, 0, -0.3], fist: [0.3, 0.6, 0] },
+  toss:   { hips: [0, -0.03, 0.04], spine: [0.2, 0.25, 0], chest: [0.15, 0.4, 0], head: [-0.1, -0.4, 0], wr: [-0.1, 0.72, 0.42], wl: [0.42, 0.5, -0.12], fist: [0.1, 0.8, 0] },
+  flex:   { hips: [0, 0.01, 0.02], spine: [-0.08, 0, 0], chest: [-0.18, 0, 0], head: [0.28, 0, 0], wr: [-0.37, 1.02, 0.07], wl: [0.37, 1.02, 0.07], pr: [-1, -0.7, 0], pl: [1, -0.7, 0], fist: [1, 1, 0], turn: [-1.5, 1.5, 0] },
+  knuckles:{ hips: [0, 0, 0], spine: [0.08, 0, 0], chest: [0.1, 0, 0], head: [0.1, 0.1, 0.12], wr: [-0.085, 0.6, 0.33], wl: [0.085, 0.6, 0.33], pr: [-1, -0.3, 0], pl: [1, -0.3, 0], fist: [1, 0.3, 0] },
+  windup: { spine: [0, -0.3, 0], chest: [0, -0.5, 0], head: [0.25, 0.6, 0], wr: [-0.56, 0.7, -0.1], wl: [0.38, 0.5, 0.16], pr: [-1, 0, -0.6], fist: [0, 0.6, 0] },
+  slap:   { spine: [0.05, 0.35, 0], chest: [0.05, 0.6, 0], head: [0.1, -0.7, 0], wr: [0.16, 0.6, 0.4], wl: [0.42, 0.45, -0.05], pr: [-1, 0.2, 0.2], fist: [0, 0.6, 0] },
+};
+const MARCO_SPRING = { hips: [150, 0.7], hipR: [120, 0.8], spine: [95, 0.75], chest: [90, 0.7], head: [80, 0.6], wr: [115, 0.62], wl: [115, 0.62], pr: [60, 1], pl: [60, 1], fr: [230, 0.95], fl: [230, 0.95], fist: [140, 0.9], turn: [90, 0.9] };
+const marco = { cur: {}, vel: {}, belly: [0, 0, 0], bellyV: [0, 0, 0], lastX: 0, lastY: 0, lastZ: 0, vx: 0, vy: 0, vz: 0, pose: 'stand', force: 1, step: 0, stars: 0 };
+for (const k in MARCO_POSES.stand) { marco.cur[k] = [...MARCO_POSES.stand[k]]; marco.vel[k] = [0, 0, 0]; }
+const marcoLegs = { fr: [0, 0, 0], fl: [0, 0, 0], hips: [0, 0, 0], hipR: [0, 0, 0], wr: [0, 0, 0], wl: [0, 0, 0] };
+function animateMarco(dt) {
+  const e = enemies.find(o => o.active && o.type === 'marco'); marcoRoot.visible = Boolean(e); if (!e || dt <= 0) return;
+  const m = marco, base = MARCO_POSES[m.pose], frozen = e.freeze > 0, h = frozen ? dt * 0.05 : dt, run = e.run, p = e.phase, s = Math.sin(p), c = Math.cos(p);
+  let pose = base;
+  if (run > 0.05 && (m.pose === 'stand' || m.pose === 'bull')) { // a heavy waddle, or a full sprint
+    const L = marcoLegs, big = m.pose === 'bull' ? 1.35 : 1, B = MARCO_POSES.stand, hips = base.hips || B.hips, hipR = base.hipR || B.hipR, swing = m.pose === 'bull' ? 0.05 : 0.14 * run;
+    L.fr[0] = -0.105; L.fr[1] = 0.05 + Math.max(0, c) * 0.085 * run * big; L.fr[2] = -0.03 + s * 0.13 * run * big; L.fl[0] = 0.105; L.fl[1] = 0.05 + Math.max(0, -c) * 0.085 * run * big; L.fl[2] = -0.03 - s * 0.13 * run * big;
+    L.hips[0] = hips[0] + c * 0.035 * run; L.hips[1] = hips[1] - Math.abs(s) * 0.025 * run; L.hips[2] = hips[2]; L.hipR[0] = hipR[0]; L.hipR[1] = -s * 0.16 * run; L.hipR[2] = c * 0.09 * run;
+    for (const [k, sign] of [['wr', -1], ['wl', 1]]) { const b = base[k] || B[k]; L[k][0] = b[0]; L[k][1] = b[1]; L[k][2] = b[2] + sign * s * swing; }
+    pose = { ...base, ...L };
+  }
+  springPose(m, pose, MARCO_POSES.stand, MARCO_SPRING, h, m.force);
+  // The belly is dragged along by his acceleration and always arrives late.
+  const H = CONFIG.MARCO.height, vx = (e.x - m.lastX) / dt, vy = (e.y - m.lastY) / dt, vz = (e.z - m.lastZ) / dt, jump = Math.abs(vx) + Math.abs(vy) + Math.abs(vz) > 70;
+  const ax = jump ? 0 : (vx - m.vx) / H, ay = jump ? 0 : (vy - m.vy) / H, az = jump ? 0 : (vz - m.vz) / H, cy = Math.cos(e.yaw), sy = Math.sin(e.yaw); m.lastX = e.x; m.lastY = e.y; m.lastZ = e.z; m.vx = jump ? 0 : vx; m.vy = jump ? 0 : vy; m.vz = jump ? 0 : vz;
+  const push = [-(ax * cy - az * sy), -ay - m.vel.hips[1] * 5, -(ax * sy + az * cy) - m.vel.spine[0] * 0.25];
+  for (let i = 0; i < 3; i++) { m.bellyV[i] += clamp(push[i], -4, 4) * 0.35; for (let n = 0; n < 2; n++) { m.bellyV[i] += (-m.belly[i] * 210 - m.bellyV[i] * 5.5) * h / 2; m.belly[i] = clamp(m.belly[i] + m.bellyV[i] * h / 2, -0.06, 0.06); } }
+  poseMarco(e);
+  if (marcoSkin) { marcoSkin.emissiveIntensity = 0.3 + e.flash * 0.9; marcoSkin.color.setRGB(frozen ? 0.4 : 1, frozen ? 0.9 : 1, frozen ? 1.8 : 1); }
+}
+function poseMarco(e) {
+  rig = marcoRig; const c = marco.cur, P = rig.p, R = rig.rest, breathe = Math.sin(game.real * 1.7) * 0.02, wobble = marco.pose === 'dizzy' ? Math.sin(game.real * 7) * 0.13 : 0;
+  marcoRoot.position.set(e.x, e.y, e.z); marcoRoot.rotation.set(0, e.yaw, 0);
+  P.hips.copy(R.hips); P.hips.x += c.hips[0]; P.hips.y += c.hips[1]; P.hips.z += c.hips[2]; rig.bones.hips.position.copy(P.hips); setJoint('hips', euler(_q, c.hipR));
+  for (const [k, r] of [['spine', c.spine], ['chest', c.chest], ['neck', c.head], ['head', c.head]]) { placeJoint(k); euler(_q, k === 'chest' ? [r[0] - breathe, r[1], r[2] + wobble] : k === 'spine' ? r : [r[0] * 0.5, r[1] * 0.5, r[2] * 0.5 + wobble]).premultiply(rig.q[MARCO_JOINTS[k][0]]); setJoint(k, _q); }
+  setJoint('belly', _q.copy(rig.q.spine)); rig.bones.belly.position.set(marco.belly[0], -0.03 + marco.belly[1], 0.05 + marco.belly[2]);
+  for (const [s, w, pole, dir, curl, turn] of [['R', c.wr, c.pr, 1, c.fist[0], c.turn[0]], ['L', c.wl, c.pl, -1, c.fist[1], c.turn[1]]]) {
+    solveLimb('arm' + s, 'fore' + s, 'hand' + s, w, pole); setJoint('hand' + s, euler(_q, [turn, 0, 0]).premultiply(rig.q['fore' + s])); placeJoint('fingers' + s); setJoint('fingers' + s, euler(_q, [0, 0, dir * curl * 1.45]).premultiply(rig.q['hand' + s])); placeJoint('tips' + s); setJoint('tips' + s, euler(_q, [0, 0, dir * curl * 1.8]).premultiply(rig.q['fingers' + s]));
+  }
+  solveLimb('thighR', 'shinR', 'footR', c.fr, [-0.4, 0, 1]); solveLimb('thighL', 'shinL', 'footL', c.fl, [0.4, 0, 1]);
+  for (const [k, f] of [['footR', c.fr], ['footL', c.fl]]) setJoint(k, euler(_q, [clamp((f[1] - 0.05) * 5, 0, 0.7), 0, 0]));
+}
+
+/* ---- Pacha Marco: the fight. A red lane for the charge, quakes that roll outwards, and flying crates ---- */
+const quakes = Array.from({ length: 5 }, () => ({ life: 0, x: 0, z: 0, r: 0, dmg: 0, mesh: null })), crates = Array.from({ length: 8 }, () => ({ life: 0, fx: 0, fz: 0, tx: 0, tz: 0, spin: 0 }));
+const CRATE_AIR = 1.05, laneMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5), new THREE.MeshBasicMaterial({ color: 0xff2438, transparent: true, opacity: 0.4, depthWrite: false, fog: false }));
+laneMesh.visible = false; laneMesh.position.y = 0.1; scene.add(laneMesh);
+for (const q of quakes) { q.mesh = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff8a1c, transparent: true, depthWrite: false, fog: false })); q.mesh.visible = false; scene.add(q.mesh); }
+function clearMarcoAttacks() { laneMesh.visible = false; for (const c of crates) c.life = 0; for (const q of quakes) { q.life = 0; q.mesh.visible = false; } }
+function addQuake(x, z, dmg) { const q = quakes.find(o => o.life <= 0); if (!q) return; Object.assign(q, { life: 1.15, x, z, r: 2, dmg }); q.mesh.position.set(x, 0.18, z); q.mesh.visible = true; }
+function updateMarcoAttacks(dt) {
+  for (const q of quakes) {
+    if (q.life <= 0) continue;
+    q.life -= dt; q.r += 15 * dt; q.mesh.scale.set(q.r, 1, q.r); q.mesh.material.opacity = Math.min(1, q.life * 2.2) * 0.9; if (q.life <= 0) { q.mesh.visible = false; continue; }
+    const dx = hero.x - q.x, dz = hero.z - q.z, l = Math.hypot(dx, dz) || 1; if (Math.abs(l - q.r) < 0.8 && hero.y < 1) hurtHero(q.dmg, dx / l, dz / l, 16); // dash through it, or be in the air
+  }
+  for (const c of crates) if (c.life > 0) { c.life -= dt; c.spin += dt * 7; if (c.life <= 0) burst(c.tx, 0.6, c.tz, 16, pick([0x7a3fa0, 0x7ec13a, 0xffc93c]), 9, 0.3); }
+}
+function throwCrate(e) {
+  const c = crates.find(o => o.life <= 0); if (!c) return;
+  let x = hero.x + hero.vx * 0.7 + rand(-1.5, 1.5), z = hero.z + hero.vz * 0.7 + rand(-1.5, 1.5); const r = Math.hypot(x, z) || 1; if (r > CONFIG.ARENA.radius) { x *= CONFIG.ARENA.radius / r; z *= CONFIG.ARENA.radius / r; }
+  Object.assign(c, { life: CRATE_AIR, fx: e.x + Math.sin(e.yaw) * 1.5, fz: e.z + Math.cos(e.yaw) * 1.5, tx: x, tz: z, spin: rand(TAU) }); addZone(x, z, 3.8, CRATE_AIR, e.def.crateDmg); sfx('throw', 0);
+}
+function setMarco(pose, force = 1) { marco.pose = pose; marco.force = force; }
+// 0 stalk, 1 slam wind-up, 2 charging, 3 recover, 4 charge wind-up, 5 dizzy, 6 throwing crates
+function steerMarco(e, dt, look, hurry, angry, face, steer) {
+  const d = e.def; e.stateAt -= dt; const go = (state, time) => { e.state = state; e.stateAt = time; };
+  if (e.state === 0) {
+    face(4); setMarco('stand'); steer(look.x, look.z, look.d > 4.6 ? d.speed * hurry : 0);
+    if (e.timer <= 0) {
+      e.timer = d.special / hurry; if (++e.combo % 3 === 0) { go(6, 0.55); e.thrown = 0; } else { go(4, 0.95 / hurry); e.again = false; sfx('rise'); }
+    } else if (look.d < 7 && e.attack <= 0) { go(1, 0.85 / hurry); addZone(e.x, e.z, d.slam, e.stateAt, d.dmg); }
+  } else if (e.state === 1) { e.dx = e.dz = 0; setMarco(e.stateAt > 0.13 ? 'raise' : 'slam', e.stateAt > 0.13 ? 1.6 : 7); if (e.stateAt <= 0) { addQuake(e.x, e.z, d.quakeDmg); if (angry) e.second = 0.42; go(3, 0.9 / hurry); } }
+  else if (e.state === 4) { // the lane follows Sheru until the last moment
+    e.dx = e.dz = 0; setMarco('crouch', 1.2); if (e.stateAt > 0.28) { face(12); e.toX = Math.sin(e.yaw); e.toZ = Math.cos(e.yaw); }
+    laneMesh.visible = true; laneMesh.position.set(e.x, 0.1, e.z); laneMesh.rotation.y = Math.atan2(e.toX, e.toZ); laneMesh.scale.set(4.6, 1, 34); laneMesh.material.opacity = 0.25 + 0.25 * Math.abs(Math.sin(e.stateAt * 14));
+    if (Math.random() < dt * 25) burst(e.x - e.toX * 1.5, 0.2, e.z - e.toZ * 1.5, 2, 0xffffff, 5, 0.26);
+    if (e.stateAt <= 0) { laneMesh.visible = false; go(2, 1.35); sfx('dash', 0); shake(0.4); }
+  } else if (e.state === 2) {
+    setMarco('bull', 1.6); e.dx = e.toX * d.charge; e.dz = e.toZ * d.charge; e.yaw = Math.atan2(e.toX, e.toZ); burst(e.x, 0.3, e.z, 1, 0xffffff, 5, 0.32); shake(0.03);
+    const r = Math.hypot(e.x, e.z), out = (e.x * e.toX + e.z * e.toZ) / (r || 1), atTree = r < CONFIG.ARENA.treeRadius + d.radius + 0.5 && out < 0, atEdge = r > CONFIG.ARENA.radius + 1.5 && out > 0.2;
+    if (atTree || atEdge) { // baited: this is the moment to hit him
+      e.dx = e.dz = 0; go(5, d.dizzy); shake(0.9); sfx('boom', 0); hitstop(0.06); e.kx = -e.toX * 9; e.kz = -e.toZ * 9; burst(e.x + e.toX * 2, 3, e.z + e.toZ * 2, 40, atTree ? 0x2f9a3f : 0xffffff, 12, 0.32); if (atTree) { tree.shake = 1; tree.sqz = 1; }
+      popup(e.x, 7.6, e.z, 'DIZZY! ×2', '#ffc93c', 38);
+    } else if (e.stateAt <= 0) { if (angry && !e.again) { e.again = true; go(4, 0.55); } else go(3, 0.5); }
+  } else if (e.state === 5) { e.dx = e.dz = 0; setMarco('dizzy', 0.7); if (e.stateAt <= 0) { go(0, 0); e.attack = 0.5; } }
+  else if (e.state === 6) {
+    e.dx = e.dz = 0; face(8); setMarco(e.stateAt > 0.2 ? 'lift' : 'toss', e.stateAt > 0.2 ? 1.5 : 4);
+    if (e.stateAt <= 0.12 && !e.let) { e.let = true; throwCrate(e); } if (e.stateAt <= 0) { e.let = false; if (++e.thrown >= (angry ? 5 : 3)) go(3, 0.35); else go(6, 0.48 / hurry); }
+  } else { e.dx = e.dz = 0; setMarco('slam', 0.9); if (e.second > 0 && (e.second -= dt) <= 0) { addQuake(e.x, e.z, d.quakeDmg); shake(0.5); sfx('boom', 0); } if (e.stateAt <= 0) { go(0, 0); e.attack = d.every; } }
+}
+
 /* ---- Cash tornado: real banknotes that circle Sheru, then blow outwards ---- */
 const storm = { on: false, t: 0, out: -1, x: 0, z: 0 };
 
@@ -1220,7 +1366,7 @@ function aimTarget() {
 const wave = { duel: false, fifths: 5, n: 0, phase: 'fight', queue: [], timer: 0, gates: [], boss: null, shop: 0, chosen: false };
 const GATES = [0.5, 4.5, 8.5, 12.5].map(i => i / 16 * TAU);
 function startWave(n) {
-  const W = CONFIG.WAVES, count = Math.min(W.max, W.base + n * W.perWave), boss = n % W.bossEvery === 0 ? 'santa' : n % W.bossEvery === W.naqliOn ? 'naqli' : null;
+  const W = CONFIG.WAVES, count = Math.min(W.max, W.base + n * W.perWave), boss = n % W.bossEvery === 0 ? 'santa' : n % W.bossEvery === W.naqliOn ? 'naqli' : n % W.bossEvery === W.marcoOn ? 'marco' : null;
   wave.n = n; wave.phase = 'fight'; wave.boss = null; wave.timer = 0.2; $('shop').hidden = true;
   wave.queue = []; wave.duel = false;
   for (let i = 0; i < (boss ? 0 : count); i++) {
@@ -1255,6 +1401,7 @@ function startDuel() {
 function endDuel() {
   wave.boss = null; wave.duel = false; weapon.duel = weapon.item = null; hero.safe = 2;
   for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
+  clearMarcoAttacks();
   if (weapon.saved) { weapon.item = weapon.saved.item; weapon.left = weapon.saved.left; dressSpecials(weapon.item); weapon.saved = null; }
 }
 function updateWaves(dt) {
@@ -1308,13 +1455,16 @@ function hireGuard() {
 const BOSS_CARDS = {
   santa: { name: 'Uncanny Santa', text: "He sees you when you're shopping" },
   naqli: { name: 'Naqli Bhai', text: 'Certified pre-owned gangster' },
+  marco: { name: 'Pacha Marco', text: 'Head of parking enforcement' },
 };
+const BOSS_BEATEN = { santa: ['Santa: acquired', 'He is your regional manager now'], naqli: ['Fake returned', 'There is only one Bhai'], marco: ['Marco: towed', 'He parked himself in the wrong league'] };
+const BOSS_ANGRY = { santa: 'NAUGHTY LIST!', naqli: 'FULL PRICE NOW!', marco: 'TOW HIM!' };
 const CUTS = { boots: 0, face: 1.7, slam: 3.2, hero: 5.2, end: 6.7 }; // start of each shot, in seconds
 const WALK_FROM = 43, WALK_TO = 35, LAND_AT = 29;
 const SHERU_LINES = ['How much for the beard?', 'Wrap him. I will take two.', 'Nice sack. Is it for sale?', 'Bhai does not do refunds.', 'Ho ho... how much?'];
 const cut = { on: false, t: 0, boss: null, angle: 0, landed: false, shot: '', kind: '', step: 0, name: '', text: '', foe: null, dx: 0, dz: 0, roll: 0 };
 function startCutscene(boss, angle) {
-  Object.assign(cut, { on: true, kind: boss.type, t: 0, boss, angle, landed: false, shot: '' });
+  Object.assign(cut, { on: true, kind: boss.type, foe: null, t: 0, boss, angle, landed: false, shot: '' });
   document.body.classList.add('cut'); $('bossCard').className = boss.type; $('bossCard').children[0].textContent = BOSS_CARDS[boss.type].name; $('bossCard').children[1].textContent = BOSS_CARDS[boss.type].text; $('bars').classList.add('on'); $('hurt').style.opacity = ui.hurt = 0; $('banner').classList.remove('slam');
   // Sheru's close-up: look at him from Santa's side, unless that would put the camera inside the tree.
   let dx = Math.sin(angle) * LAND_AT - hero.x, dz = Math.cos(angle) * LAND_AT - hero.z, l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
@@ -1346,11 +1496,11 @@ function updateEntryFilm(dt) {
 }
 // Sheru hits the snow, the boss celebrates, and only then does the game end.
 const DEFEAT = { hit: 0, fall: 0.45, gloat: 1.15, end: 4.2 };
-const GLOATS = { naqli: ['Like I said. The original.', 'I will keep the suit.', 'Send me the invoice.'], santa: ['HO. HO. SOLD.', 'YOU ARE ON THE LIST NOW.', 'NO RETURNS. EVER.'] };
+const GLOATS = { naqli: ['Like I said. The original.', 'I will keep the suit.', 'Send me the invoice.'], marco: ['No permit. No mercy.', 'Marco has validated your ticket.', 'The tree is parked here now.'], santa: ['HO. HO. SOLD.', 'YOU ARE ON THE LIST NOW.', 'NO RETURNS. EVER.'] };
 function startDefeat() {
   stopClip('entry', 0.4); stopClip('sravanan', 0.4);
   const e = wave.boss; startFilm('outbid', 'Outbid', BOSS_CARDS[e.type].name + ' owns the North Pole now'); cut.foe = e;
-  let dx = e.x - hero.x, dz = e.z - hero.z; const l = Math.hypot(dx, dz) || 1, gap = e.type === 'santa' ? 7.5 : 5; dx /= l; dz /= l;
+  let dx = e.x - hero.x, dz = e.z - hero.z; const l = Math.hypot(dx, dz) || 1, gap = e.type === 'naqli' ? 5 : 7.5; dx /= l; dz /= l;
   if (Math.hypot(hero.x + dx * gap, hero.z + dz * gap) < CONFIG.ARENA.treeRadius + e.def.radius + 0.8) { const r = Math.hypot(hero.x, hero.z) || 1; dx = hero.x / r; dz = hero.z / r; }
   cut.dx = dx; cut.dz = dz; e.x = hero.x + dx * gap; e.z = hero.z + dz * gap; e.y = e.freeze = e.flash = e.bow = e.lag = e.run = 0; e.yaw = Math.atan2(-dx, -dz); e.state = 0;
 }
@@ -1363,7 +1513,7 @@ function updateDefeatFilm(dt) {
   heroRoot.rotation.x = -(down - bounce) * 1.5; // flat on his back
   if (k >= 1 && !cut.landed) { cut.landed = true; shake(0.8); sfx('thud', 0); burst(hero.x - cut.dx * 1.5, 0.2, hero.z - cut.dz * 1.5, 40, 0xffffff, 9, 0.3); burst(hero.x, 0.6, hero.z, 30, 0xffd23c, 9, 0.2); }
   const beat = (t - D.gloat) * 5; e.phase += dt * 3; e.hand = 1;
-  if (shot === 'gloat') { e.lunge = 0.7 + Math.sin(beat) * 0.3; e.y = Math.abs(Math.sin(beat * 0.6)) * 0.25; if (Math.random() < dt * 40) burst(e.x + rand(-4, 4), rand(5, 9), e.z + rand(-4, 4), 1, pick([0xff2438, 0xffc21a, 0x2a1a22]), 3, 0.22, 6); }
+  if (shot === 'gloat') { e.lunge = 0.7 + Math.sin(beat) * 0.3; if (e.type === 'marco') setMarco(Math.sin(beat * 0.5) > 0 ? 'flex' : 'raise'); e.y = Math.abs(Math.sin(beat * 0.6)) * 0.25; if (Math.random() < dt * 40) burst(e.x + rand(-4, 4), rand(5, 9), e.z + rand(-4, 4), 1, pick([0xff2438, 0xffc21a, 0x2a1a22]), 3, 0.22, 6); }
 }
 function updateGrowFilm(dt) {
   const t = cut.t, G = GROW, before = t - dt, shot = t < G.grow ? 'wake' : t < G.stomp ? 'grow' : 'stomp';
@@ -1402,6 +1552,8 @@ function endCutscene(fight = true) {
     return;
   }
   cut.on = false; const e = cut.boss;
+  if (cut.foe?.active) { cut.foe.active = false; aliveCount--; }
+  cut.foe = null; setMarco('stand');
   if (e.active) { e.x = Math.sin(cut.angle) * LAND_AT; e.z = Math.cos(cut.angle) * LAND_AT; e.y = e.vy = e.lunge = e.bow = e.lag = 0; e.timer = 2; }
   document.body.classList.remove('cut'); $('bars').classList.remove('on'); $('bossCard').hidden = true; $('caption').textContent = '';
   hero.yaw = Math.atan2(cut.dx, cut.dz); clock.last = performance.now();
@@ -1432,7 +1584,37 @@ function updateFaceoff(dt) {
   heroPose.a.set(0, 0, flick, Math.sin(t * 2) * 0.012); heroPose.b.set(-flick * 0.3 + Math.sin(t * 1.3) * 0.06, 0, 1.3, 0);
   if (flick > 0.5 && Math.random() < dt * 40) burst(hero.x + cut.dz * 1.1, 3, hero.z - cut.dx * 1.1, 1, 0x54d67a, 2.5, 0.13, 6);
 }
+// Pacha Marco: footsteps, one very brave elf, and a title that lands on the drop in his theme (5.65s).
+const TICKET = { feet: 0, elf: 2.3, rise: 4.15, roar: 5.65, reply: 8.1, end: 10.1 };
+const MARCO_LINES = ['I do not pay for parking. I buy the car park.', 'Bhai, that hat is two sizes too small.', 'Keep the ticket. I will frame it.', 'You towed my sleigh? Big mistake.'];
+function updateTicket(dt) {
+  const e = cut.boss, T = TICKET, t = cut.t, before = Math.floor(e.phase / Math.PI);
+  if (t >= T.end) { endCutscene(); return; }
+  const shot = t < T.elf ? 'feet' : t < T.rise ? 'elf' : t < T.roar ? 'climb' : t < T.reply ? 'roar' : 'reply', sinA = Math.sin(cut.angle), cosA = Math.cos(cut.angle);
+  if (shot !== cut.shot) {
+    cut.shot = shot;
+    $('caption').textContent = { feet: 'Somebody parked a sleigh on the wrong lawn...', elf: '', climb: 'Pacha Marco: "Ticket. Please."', roar: '', reply: 'Sheru Bhai: "' + MARCO_LINES[Math.floor(wave.n / CONFIG.WAVES.bossEvery) % MARCO_LINES.length] + '"' }[shot];
+    $('bossCard').hidden = shot !== 'roar';
+    if (shot === 'elf') { cut.foe = spawnEnemy('elf', sinA * 33.2, cosA * 33.2); if (cut.foe) { cut.foe.yaw = cut.angle; cut.foe.run = 0; cut.foe.size = 1.15; } }
+    if (shot === 'roar') { shake(1); ui.flash = 0.6; sfx('boom', 0); ring(e.x, e.z, 18, 0x8fd14f, 1); ring(e.x, e.z, 11, 0xffffff, 0.7); burst(e.x + sinA * -2, 0.4, e.z + cosA * -2, 90, 0xffffff, 17, 0.42); burst(e.x, 1, e.z, 40, 0x8fd14f, 14, 0.3); }
+  }
+  const r = t < T.elf ? 45 - 8 * (t / T.elf) : 37 - 1.2 * Math.min(1, (t - T.elf) / 0.6), walking = t < T.elf + 0.5;
+  e.x = sinA * r; e.z = cosA * r; e.y = 0; e.yaw = cut.angle + Math.PI; e.run = damp(e.run, walking ? 1 : 0, 8, dt); e.phase += dt * (walking ? 5.4 : 0);
+  if (walking && Math.floor(e.phase / Math.PI) !== before) { shake(0.5); sfx('thud', 0); burst(e.x, 0.15, e.z, 14, 0xffffff, 6, 0.2); }
+  const f = cut.foe, hit = T.elf + 1.12;
+  if (shot === 'elf') { // the elf holds up six fingers. Marco counts them, then posts him to the moon
+    setMarco(t < hit - 0.3 ? 'stand' : t < hit - 0.05 ? 'windup' : 'slap', t < hit - 0.05 ? 1.6 : 6);
+    if (f?.active) {
+      if (t < hit) { f.phase += dt * 5; f.lunge = 0.75 + Math.sin(t * 16) * 0.15; }
+      else { if (!cut.landed) { cut.landed = true; shake(0.7); hitstop(0.05); sfx('hit', 0); sfx('dash', 0); burst(f.x, 1.5, f.z, 24, 0xffd23c, 11, 0.26); } const k = t - hit; f.y = 1 + k * 34; f.x += cosA * 26 * dt; f.z += -sinA * 26 * dt; f.phase += dt * 40; f.yaw += dt * 20; if (k > 0.62) { ring(f.x, f.z, 3, 0xffffff, 0.35, f.y); f.active = false; aliveCount--; } }
+    }
+  } else if (shot === 'climb') setMarco(t < T.roar - 0.42 ? 'knuckles' : t < T.roar - 0.1 ? 'raise' : 'slam', t < T.roar - 0.42 ? 1 : t < T.roar - 0.1 ? 2.6 : 7);
+  else if (shot === 'roar') setMarco(t < T.roar + 0.45 ? 'slam' : 'flex', t < T.roar + 0.45 ? 5 : 1.2); else setMarco('stand');
+  const flick = shot === 'reply' ? Math.max(0, Math.sin((t - T.reply - 0.7) * 4)) * (t < T.reply + 1.48 ? 1 : 0) : 0;
+  poseSheru(0, flick, 0, -flick * 0.3, 0); if (flick > 0.5 && Math.random() < dt * 40) burst(hero.x + cut.dz * 1.1, 3, hero.z - cut.dx * 1.1, 1, 0x54d67a, 2.5, 0.13, 6);
+}
 function updateCutscene(dt) {
+  if (cut.boss?.type === 'marco') { cut.t += dt; game.time += dt; updateTicket(dt); return; }
   if (!cut.boss) { cut.t += dt; if (cut.kind === 'entry') updateEntryFilm(dt); else if (cut.kind === 'ally') updateAllyFilm(dt); else if (cut.kind === 'outbid') updateDefeatFilm(dt); else updateGrowFilm(dt); return; }
   if (cut.boss.type === 'naqli') { cut.t += dt; game.time += dt; updateFaceoff(dt); return; }
   const e = cut.boss, before = Math.floor(e.phase / Math.PI); cut.t += dt; game.time += dt;
@@ -1475,7 +1657,14 @@ function cutsceneCamera(rdt) {
     cam.pos.lerp(_v, 1 - Math.exp(-snap * rdt)); _v.set(ally.x, lookY, ally.z); cam.look.lerp(_v, 1 - Math.exp(-snap * rdt)); view(fov, roll);
   };
   const size = hero.scale;
-  if (cut.kind === 'ally') {
+  if (cut.kind === 'marco') {
+    const T = TICKET, M = CONFIG.MARCO.height;
+    if (cut.shot === 'feet') { const k = t / T.elf; set(8.5 - k * 3, 1.9 - k * 0.8, 0.4 + k * 0.15, 0.8 + k * k * 1.6, 44, 0.05); }
+    else if (cut.shot === 'elf') { const k = t - T.elf; cam.pos.set(e.x + inX * 1.6 + sideX * -9.5, 1.9, e.z + inZ * 1.6 + sideZ * -9.5); cam.look.set(e.x + inX * 1.7, 2.5 + Math.max(0, k - 1.15) * 5, e.z + inZ * 1.7); view(48, 0); }
+    else if (cut.shot === 'climb') { const k = (t - T.rise) / (T.roar - T.rise), q = k * k * (3 - 2 * k); set(6.4 - q * 0.6, -1.1 + q * 0.7, 0.8 + q * 3.6, 1.4 + q * (M * 0.87 - 1.4), 42, -0.05 + q * 0.05); }
+    else if (cut.shot === 'roar') { const k = (t - T.roar) / (T.reply - T.roar); set(9.5 + k * 2.5, 1.6 - k * 2, 0.9, M * 0.58, 54, 0); }
+    else closeUp((t - T.reply) / (T.end - T.reply));
+  } else if (cut.kind === 'ally') {
     const A = ARRIVE, p = (from, to) => clamp((t - from) / (to - from), 0, 1), soft = k => k * k * (3 - 2 * k);
     if (cut.shot === 'call') orbit(-0.35 + t * 0.12, (4.2 - t * 0.5) * size, 1.5 * size, 2.55 * size, 42, 0.04, 12);
     else if (cut.shot === 'fall') around(0.5, 9.5, 0.7, Math.min(ally.y + 2, 15), 60, -0.06, 26);
@@ -1492,7 +1681,7 @@ function cutsceneCamera(rdt) {
     else if (cut.shot === 'rise') orbit(0.35 + k * k * (3 - 2 * k) * (TAU - 0.2), (5.6 + k * 1.6) * size, 0.8 + k * 1.6, hero.y + 1.7 * size, 56, 0.08 * Math.sin(k * Math.PI), 34);
     else orbit(0, 11 * size, 3.2, 1.6, 66, 0, 26);
   } else if (cut.kind === 'outbid') { // from the snow beside Sheru, looking up at the winner
-    const f = cut.foe, tall = CONFIG.MODELS[f.type].height, k = clamp((t - DEFEAT.gloat) / 1.2, 0, 1), side = cut.shot === 'hit' ? 3.4 : 2.6 - k * 0.8, back = 4.6 - k * 1.6;
+    const f = cut.foe, tall = heightOf(f.type), k = clamp((t - DEFEAT.gloat) / 1.2, 0, 1), side = cut.shot === 'hit' ? 3.4 : 2.6 - k * 0.8, back = 4.6 - k * 1.6;
     _v.set(hero.x - cut.dx * back - cut.dz * side, 1.5 - k * 0.6, hero.z - cut.dz * back + cut.dx * side); cam.pos.lerp(_v, 1 - Math.exp(-9 * rdt));
     _v.set(hero.x + (f.x - hero.x) * (0.45 + k * 0.45), 1.3 + k * (tall * 0.55 - 1.3), hero.z + (f.z - hero.z) * (0.45 + k * 0.45)); cam.look.lerp(_v, 1 - Math.exp(-9 * rdt)); view(54, -0.05 * k);
   } else if (cut.kind === 'giant') {
@@ -1709,7 +1898,7 @@ function updateSpecials(dt) {
       if (!e.active) continue;
       const again = s.hits.get(e.uid);
       if (again !== undefined && s.t - again < (s.b === 'orbit' || s.b === 'homing' || s.b === 'bounce' ? 0.5 : 99)) continue;
-      if ((e.x - s.x) ** 2 + (e.z - s.z) ** 2 > (e.def.radius + reach) ** 2 || Math.abs(s.y - midY(e)) > (e.type === 'santa' ? 4.5 : 2.4)) continue;
+      if ((e.x - s.x) ** 2 + (e.z - s.z) ** 2 > (e.def.radius + reach) ** 2 || Math.abs(s.y - midY(e)) > (tallTarget(e) ? 4.5 : 2.4)) continue;
       s.hits.set(e.uid, s.t); specialHit(s, e);
     }
     s.group.position.set(s.x, s.y, s.z); s.group.visible = s.life > 0;
@@ -1795,7 +1984,8 @@ function steerBoss(e, dt, rush) {
   const face = k => { e.yaw += angleDelta(e.yaw, Math.atan2(hx, hz)) * Math.min(1, dt * k); };
   // Walk round the trunk instead of into it.
   const steer = (x, z, speed) => { const r = Math.hypot(e.x, e.z) || 1, near = clamp(1 - (r - CONFIG.ARENA.treeRadius - d.radius) / 3, 0, 1), into = -(x * e.x + z * e.z) / r, turn = e.x * uz - e.z * ux > 0 ? 1 : -1; if (near > 0 && into > 0) { x += e.z / r * turn * near * 1.6 * -1; z += -e.x / r * turn * near * 1.6 * -1; const l = Math.hypot(x, z) || 1; x /= l; z /= l; } e.dx = x * speed; e.dz = z * speed; };
-  if (angry && !e.stage) { e.stage = 1; popup(e.x, midY(e) + 4, e.z, e.type === 'santa' ? 'NAUGHTY LIST!' : 'FULL PRICE NOW!', '#ff2438', 44); ring(e.x, e.z, 12, 0xff2438, 0.6); shake(0.6); sfx('boss'); }
+  if (angry && !e.stage) { e.stage = 1; popup(e.x, midY(e) + 4, e.z, BOSS_ANGRY[e.type], '#ff2438', 44); ring(e.x, e.z, 12, 0xff2438, 0.6); shake(0.6); sfx('boss'); }
+  if (e.type === 'marco') { steerMarco(e, dt, { x: ux, z: uz, d: hd }, hurry, angry, face, steer); return; }
   if (e.type === 'santa') {
     // 0 chase, 1 stomp wind-up, 2 leaping, 3 recover
     if (e.state === 0) {
@@ -1848,7 +2038,7 @@ function updateEnemies(dt) {
     e.flash = Math.max(0, e.flash - dt * 7); e.freeze = Math.max(0, e.freeze - dt); e.stomped -= dt; e.lunge = Math.max(0, e.lunge - dt * 3.5);
     const active = e.freeze <= 0, pace = active ? rush * (chaos.on.disco ? beat * 1.5 : 1) : 0;
     let wantX = 0, wantZ = 0;
-    if (active) { e.phase += dt * (e.type === 'elf' ? 11 : e.type === 'santa' ? 3.2 : e.type === 'naqli' ? 10 : 7) * rush; e.attack -= dt; e.timer -= dt; }
+    if (active) { e.phase += dt * (e.type === 'elf' ? 11 : e.type === 'santa' ? 3.2 : e.type === 'naqli' ? 10 : e.type === 'marco' ? (e.state === 2 ? 15 : 5) : 7) * rush; e.attack -= dt; e.timer -= dt; }
     if (e.type === 'gift') {
       if (e.timer <= 0) { e.active = false; aliveCount--; explodeGift(e, false); continue; }
       if (e.y > 0 || e.vy > 0) { wantX = e.dx; wantZ = e.dz; }
@@ -1892,7 +2082,7 @@ function updateEnemies(dt) {
     if (active && e.type !== 'gift') {
       const hx = hero.x - e.x, hz = hero.z - e.z, hd = Math.hypot(hx, hz), touch = d.radius * 0.75 + 0.55;
       if (hd < touch && hero.y < 2.5) {
-        if (d.boss) { if (e.state === 2 && e.type === 'naqli') hurtHero(d.dashDmg, hx / (hd || 1), hz / (hd || 1), 22); }
+        if (d.boss) { if (e.state === 2 && e.type !== 'santa') hurtHero(e.type === 'marco' ? d.chargeDmg : d.dashDmg, hx / (hd || 1), hz / (hd || 1), 22); }
         else if (hero.scale > 1.6) damageEnemy(e, 4, -hx / (hd || 1), -hz / (hd || 1), 12);
         else if (e.type !== 'elf' || (e.uid % 3 === 0)) bumpHero(hx / (hd || 1), hz / (hd || 1), e.type === 'elf' ? 9 : 18);
       }
@@ -1947,7 +2137,7 @@ function updateShots(dt) {
     s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
     if (s.y < 0.1) { s.life = 0; continue; }
     for (const e of enemies) {
-      if (!e.active || (e.x - s.x) ** 2 + (e.z - s.z) ** 2 > (e.def.radius + 0.35 * s.size) ** 2 || Math.abs(s.y - midY(e)) > (e.type === 'santa' ? 4 : 1.8)) continue;
+      if (!e.active || (e.x - s.x) ** 2 + (e.z - s.z) ** 2 > (e.def.radius + 0.35 * s.size) ** 2 || Math.abs(s.y - midY(e)) > (tallTarget(e) ? 4 : 1.8)) continue;
       const l = Math.hypot(s.vx, s.vz) || 1; damageEnemy(e, s.dmg * rand(0.88, 1.12), s.vx / l, s.vz / l, 4.5); s.life = 0; break;
     }
   }
@@ -1969,7 +2159,7 @@ function updateEffects(dt) {
   for (const b of bolts) b.life -= dt;
   for (const r of rings) { if (r.life <= 0) continue; r.life -= dt; const t = 1 - Math.max(0, r.life) / r.max, k = 1 - (1 - t) ** 3; r.mesh.scale.set(r.radius * k + 0.01, 1, r.radius * k + 0.01); r.mesh.material.opacity = (1 - t * t) * 0.75; if (r.life <= 0) r.mesh.visible = false; }
   tree.shake = Math.max(0, tree.shake - dt * 2.2); tree.sqz = damp(tree.sqz, 0, 9, dt);
-  updateAlly(dt);
+  updateAlly(dt); animateMarco(dt);
   if (storm.on) { storm.t += dt; if (storm.out >= 0 && (storm.out += dt) > 1.5) storm.on = false; }
   let landed = false;
   for (let i = 0; i < ornaments.length; i++) {
@@ -1983,7 +2173,7 @@ function updateEffects(dt) {
 }
 function updateGame(dt) {
   game.time += dt; if (wave.phase === 'fight') ally.cd = Math.max(0, ally.cd - dt);
-  updateGiant(dt); updateHero(dt); updateWaves(dt); updateChaos(dt); updateEnemies(dt); updateGuards(dt); updateWeapon(dt); updateShots(dt); updateFakes(dt); updateZones(dt); updateSpecials(dt); updatePickups(dt);
+  updateGiant(dt); updateHero(dt); updateWaves(dt); updateChaos(dt); updateEnemies(dt); updateGuards(dt); updateWeapon(dt); updateShots(dt); updateFakes(dt); updateZones(dt); updateMarcoAttacks(dt); updateSpecials(dt); updatePickups(dt);
 }
 
 /* ============================================================ RENDER */
@@ -2046,7 +2236,7 @@ function updateMood(rdt) {
   treePose.a.set(0, 0, tree.sqz, Math.sin(t * 1.1) * 0.012 + Math.sin(t * 31) * tree.shake * 0.02); treePose.b.set(0, Math.sin(t * 0.8 + 1) * 0.01 + tree.sqz * 0.03, 1, 0);
   starSprite.position.x = treePose.a.w * CONFIG.MODELS.tree.height; starSprite.scale.setScalar(5 + Math.sin(t * 4) * 0.8); starSprite.material.opacity = 0.75 * tree.opacity;
 }
-const counts = { elf: 0, snowman: 0, reindeer: 0, santa: 0, naqli: 0, gift: 0 };
+const counts = { elf: 0, snowman: 0, reindeer: 0, santa: 0, naqli: 0, marco: 0, gift: 0 };
 const place = (x, y, z, rx, ry, rz, sx, sy, sz) => _m.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(sx, sy, sz));
 function drawEntities() {
   let blobs = 0; for (const k in counts) counts[k] = 0;
@@ -2069,7 +2259,7 @@ function drawEntities() {
     place(e.x + ox, y, e.z, rx, ry, rz, sx * z, sy * z * (1 - e.flash * 0.13), sx * z);
     const i = counts[e.type]++, f = 1 + e.flash * 3;
     if (e.freeze > 0) _c.setRGB(0.35 * f, 0.9 * f, 2.2 * f); else if (e.type === 'gift') { const g = Math.sin(game.time * 20 + e.uid) > 0; _c.setRGB(g ? 2 : 0.5, 0.3, 1.8); } else if (e.type === 'santa' && ox) _c.setRGB(0.5, 2, 2.6); else _c.setRGB(f, f, f);
-    for (const part of enemyMeshes[e.type]) { part.mesh.setMatrixAt(i, _m2.multiplyMatrices(_m, part.matrix)); part.mesh.setColorAt(i, _c); part.poses[0].setXYZW(i, p, e.run, act, e.lag); part.poses[1].setXYZW(i, twist, e.bow + e.lunge * (e.type === 'naqli' ? 0.12 : 0.45), e.freeze > 0 ? 0 : 1, 0); }
+    for (const part of enemyMeshes[e.type] || []) { part.mesh.setMatrixAt(i, _m2.multiplyMatrices(_m, part.matrix)); part.mesh.setColorAt(i, _c); part.poses[0].setXYZW(i, p, e.run, act, e.lag); part.poses[1].setXYZW(i, twist, e.bow + e.lunge * (e.type === 'naqli' ? 0.12 : 0.45), e.freeze > 0 ? 0 : 1, 0); }
     const b = e.def.radius * 1.15 / (1 + e.y * 0.12); blobMesh.setMatrixAt(blobs++, _m.makeScale(b, 1, b).setPosition(e.x, 0.05, e.z));
   }
   for (const type in enemyMeshes) for (const part of enemyMeshes[type]) { flushPool(part.mesh, counts[type]); part.poses[0].needsUpdate = part.poses[1].needsUpdate = true; }
@@ -2088,6 +2278,7 @@ function drawEntities() {
     const lens = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z), k = 0.8 * (1 - out / 1.5) * clamp((lens - 2.4) / 1.6, 0, 1); // never in front of the lens
     place(x, y, z, storm.t * 5 + i, a, i + storm.t * 3, k, k, k); cashMesh.setMatrixAt(n++, _m);
   }
+  for (const c of crates) if (c.life > 0 && m < shots.length) { const k = 1 - c.life / CRATE_AIR; place(c.fx + (c.tx - c.fx) * k, 4.5 * (1 - k) + Math.sin(k * Math.PI) * 5 + 0.6, c.fz + (c.tz - c.fz) * k, c.spin, c.spin * 0.7, 0, 3.2, 3.2, 3.2); giftMesh.setMatrixAt(m, _m); giftMesh.setColorAt(m++, _c.set(0x8d4fc4)); }
   flushPool(cashMesh, n); flushPool(giftMesh, m);
   n = 0; for (const f of fakes) if (f.life > 0) { place(f.x, f.y, f.z, Math.sin(f.spin) * 0.5, Math.atan2(f.vx, f.vz), f.spin * 0.8, 1, 1, 1); fakeMesh.setMatrixAt(n++, _m); } flushPool(fakeMesh, n);
   n = 0; for (const c of coins) if (c.life > 0 && (c.life > 3 || c.life * 6 % 1 > 0.4)) { place(c.x, c.y, c.z, 0, game.time * 5 + c.x, 0, 1, 1, 1); coinMesh.setMatrixAt(n++, _m); } flushPool(coinMesh, n);
@@ -2138,7 +2329,7 @@ function drawTargetMarker(g, W, H) {
   const e = aimTarget(), screen = (x, y, z) => { _v.set(x, y, z).project(camera); return _v.z < 1; };
   if (e && wave.phase === 'fight') {
     if (marker.uid !== e.uid) { marker.uid = e.uid; marker.at = game.real; }
-    const tall = CONFIG.MODELS[e.type] ? CONFIG.MODELS[e.type].height * e.size : 1.4;
+    const tall = heightOf(e.type) * e.size;
     if (screen(e.x, e.y + tall * 0.5, e.z)) {
       const x = (_v.x + 1) / 2 * W, y = (1 - _v.y) / 2 * H; screen(e.x, e.y + tall, e.z);
       const half = clamp(Math.abs((1 - _v.y) / 2 * H - y) * (e.def.boss ? 0.95 : 1.15), 16, H * 0.24), snap = 1 + Math.max(0, 0.16 - (game.real - marker.at)) * 5, r = half * snap, c = Math.max(7, r * 0.42);
@@ -2207,7 +2398,7 @@ function startGame() {
   for (const r of rings) { r.life = 0; r.mesh.visible = false; }
   for (const g of guards) { g.active = false; g.x = g.z = 0; g.root.visible = false; }
   ornaments.length = 0; freeSpots = shuffle(Array.from({ length: CONFIG.ORNAMENT.max }, (_, i) => i));
-  weapon.item = weapon.duel = weapon.saved = null; wave.duel = false; for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
+  weapon.item = weapon.duel = weapon.saved = null; wave.duel = false; for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; } clearMarcoAttacks();
   Object.assign(giant, { on: false, left: 0, charge: CONFIG.GIANT.startCharge }); ally.cd = CONFIG.ALLY.firstWait; hideAlly();
   endChaos(); chaos.last = []; chaos.deck = []; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
   for (const id of ['title', 'over', 'paused', 'buy']) $(id).hidden = true;
