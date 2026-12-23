@@ -90,7 +90,7 @@ Normal enemies can't kill Sheru. They only knock him around and make him drop co
 Boss waves are one-on-one duels, each with its own cutscene and music. The bosses hunt Sheru, the tree can't be hurt, and nobody else attacks.
 
 - Sheru gets his own health bar, full at the start of every duel.
-- He gets a random free weapon that lasts for the whole fight. A paid Buy Order is put aside and returned afterwards.
+- He gets a random free weapon that lasts for the whole fight. A Buy Order you paid for is never lost: whatever time is left on it comes back after the fight, even if you bought it during the duel.
 - Red circles on the ground show where a big attack will land. Leave before they fill up, or dash through the hit.
 - Bosses drop coins as they lose health, and every coin heals Sheru by 1.
 - Giant Bhai works in duels. Sravanan can't end one alone: he takes a quarter of the boss's full health.
@@ -120,7 +120,7 @@ You are offered 3 of these after every wave:
 
 ### Tips
 
-- When Santa vanishes, dash straight away: he comes back behind you with a stomp ready. In the gift storm, keep moving and change direction.
+- When Santa vanishes, dash straight away: he comes back behind you with a stomp ready. Gangster Entry, Sravanan and Giant Bhai's landing drag him out of hiding. In the gift storm, keep moving and change direction.
 - Against Sahur, count the beats: dash through each shockwave of the drum solo, and sidestep the bat twice, because it comes back.
 - Shoot Santa's gifts before they go off. The blast then hurts him instead of you.
 - Go for reindeer while they shake. That is your warning before the charge.

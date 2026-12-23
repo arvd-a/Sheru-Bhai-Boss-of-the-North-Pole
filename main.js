@@ -382,39 +382,40 @@ function installModel(name, source, rig) {
 function loadAssets() {
   for (const name in CONFIG.MODELS) installModel(name, proceduralParts(name), BUILTIN_RIGS[name]);
   buildAllyStandIn(); buildMarcoStandIn(); buildSahurStandIn(); buildTiger();
-  if (!CONFIG.USE_GLB_MODELS) return;
-  const loader = new GLTFLoader();
-  loader.loadAsync('./models/' + CONFIG.MARCO.file).then(gltf => {
+  if (!CONFIG.USE_GLB_MODELS) { clock.warm = true; return; }
+  const loader = new GLTFLoader(), jobs = [];
+  jobs.push(loader.loadAsync('./models/' + CONFIG.MARCO.file).then(gltf => {
     for (const k in MARCO_JOINTS) if (!gltf.scene.getObjectByName(k)) throw new Error('bone ' + k);
     gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; marcoSkin = o.material; marcoSkin.emissiveMap = marcoSkin.map; marcoSkin.emissive.set(0xffffff); marcoSkin.emissiveIntensity = 0.3; });
     installMarco(gltf.scene, k => gltf.scene.getObjectByName(k));
-  }).catch(() => console.info(`[models] ${CONFIG.MARCO.file} not available, using the built-in Marco`));
-  loader.loadAsync('./models/' + CONFIG.SAHUR.file).then(gltf => {
+  }).catch(() => console.info(`[models] ${CONFIG.MARCO.file} not available, using the built-in Marco`)));
+  jobs.push(loader.loadAsync('./models/' + CONFIG.SAHUR.file).then(gltf => {
     for (const k in SAHUR_JOINTS) if (!gltf.scene.getObjectByName(k)) throw new Error('bone ' + k);
     gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; const m = sahur.skin = o.material; m.emissiveMap = m.map; m.emissive.set(0xffffff); });
     installFigure(sahur, gltf.scene, k => gltf.scene.getObjectByName(k));
-  }).catch(() => console.info(`[models] ${CONFIG.SAHUR.file} not available, using the built-in Sahur`));
-  loader.loadAsync('./models/' + CONFIG.TIGER.file).then(gltf => {
+  }).catch(() => console.info(`[models] ${CONFIG.SAHUR.file} not available, using the built-in Sahur`)));
+  jobs.push(loader.loadAsync('./models/' + CONFIG.TIGER.file).then(gltf => {
     const gun = tiger.rig.bones.gun, find = k => k === 'gun' ? gun : gltf.scene.getObjectByName(k);
     for (const k in TIGER_JOINTS) if (!find(k)) throw new Error('bone ' + k);
     gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; const m = tiger.skin = o.material; m.emissiveMap = m.map; m.emissive.set(0xffffff); });
     installFigure(tiger, gltf.scene, find); gltf.scene.add(gun);
-  }).catch(() => console.info(`[models] ${CONFIG.TIGER.file} not available, using the built-in Tiger`));
-  loader.loadAsync('./models/' + CONFIG.ALLY.file).then(gltf => {
+  }).catch(() => console.info(`[models] ${CONFIG.TIGER.file} not available, using the built-in Tiger`)));
+  jobs.push(loader.loadAsync('./models/' + CONFIG.ALLY.file).then(gltf => {
     for (const k in ALLY_JOINTS) if (!gltf.scene.getObjectByName(k)) throw new Error('bone ' + k);
     gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false; o.castShadow = true; const m = o.material; if (m.map) { m.emissiveMap = m.map; m.emissive.set(0xffffff); m.emissiveIntensity = 0.34; } });
     installAlly(gltf.scene, k => gltf.scene.getObjectByName(k));
-  }).catch(() => console.info(`[models] ${CONFIG.ALLY.file} not available, using the built-in Sravanan`));
+  }).catch(() => console.info(`[models] ${CONFIG.ALLY.file} not available, using the built-in Sravanan`)));
   for (const name in CONFIG.MODELS) {
     if (CONFIG.MODELS[name].copyOf) continue;
-    loader.loadAsync('./models/' + CONFIG.MODELS[name].file)
+    jobs.push(loader.loadAsync('./models/' + CONFIG.MODELS[name].file)
       .then(gltf => {
         const parts = partsFromGLTF(gltf);
         if (!parts.length) return;
         for (const target in CONFIG.MODELS) if (target === name || CONFIG.MODELS[target].copyOf === name) installModel(target, parts.map(p => ({ ...p, matrix: p.matrix.clone() })), CONFIG.MODELS[target].rig || BUILTIN_RIGS[target]);
       })
-      .catch(() => console.info(`[models] ${CONFIG.MODELS[name].file} not available, using the built-in ${name}`));
+      .catch(() => console.info(`[models] ${CONFIG.MODELS[name].file} not available, using the built-in ${name}`)));
   }
+  Promise.all(jobs).then(() => { clock.warm = true; });
 }
 
 /* ---- Mukhathala Sravanan has a real skeleton. Joint positions are fractions of his height, and match the bones in sravanan.glb ---- */
@@ -480,13 +481,15 @@ const ornamentGeo = mergeGeometries([prim(BALL, 0xffffff), prim(CYL, 0xffd98a, 0
 const ornamentMesh = makePool(ornamentGeo, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.25, roughness: 0.3, emissive: 0x442211 }), CONFIG.ORNAMENT.max);
 hookFlex(ornamentMesh.material, 'tree', BUILTIN_RIGS.tree, CONFIG.MODELS.tree.height * CONFIG.MODELS.tree.scale * CONFIG.MODEL_SCALE, treePose, ornamentVertex);
 treeRoot.add(ornamentMesh);
+const FACE = { from: 0.56, half: 1.05 }; // the tree's face looks along +Z: everything above this height, this far to each side
 function findOrnamentSpots() {
   const ray = new THREE.Raycaster(), from = new THREE.Vector3(), dir = new THREE.Vector3();
   const meshes = treeRoot.children.filter(c => c.userData.isModel), h = CONFIG.MODELS.tree.height, n = CONFIG.ORNAMENT.max;
   treeRoot.position.set(0, 0, 0); treeRoot.rotation.set(0, 0, 0); treeRoot.scale.setScalar(1); treeRoot.updateMatrixWorld(true);
   spots.length = 0;
-  for (let i = 0; i < n; i++) {
-    const a = i * 2.39996, y = h * (0.2 + 0.64 * (1 - Math.sqrt(1 - (i + 0.5) / n)));
+  for (let i = 0; spots.length < n; i++) {
+    const a = i * 2.39996, y = h * (0.2 + 0.64 * (1 - Math.sqrt(1 - (spots.length + 0.5) / n)));
+    if (y > h * FACE.from && Math.abs(angleDelta(0, a)) < FACE.half) continue; // never on his face
     from.set(Math.sin(a) * 14, y, Math.cos(a) * 14); dir.set(-from.x, 0, -from.z).normalize();
     ray.set(from, dir);
     const hit = ray.intersectObjects(meshes, false)[0], r = hit ? 14 - hit.distance + 0.12 : (1 - y / h) * h * 0.3;
@@ -844,7 +847,8 @@ function buildEntities() {
   coinMesh = makePool(new THREE.CylinderGeometry(0.3, 0.3, 0.08, 10).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xffc21a, emissive: 0x9a6500 }), coins.length);
   particleMesh = makePool(BOX, new THREE.MeshBasicMaterial(), particles.length);
   puddleMesh = makePool(new THREE.CircleGeometry(1, 18).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x7cc8ff, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.62, depthWrite: false }), puddles.length);
-  blobMesh = makePool(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x1a1440, transparent: true, opacity: 0.34, depthWrite: false }), enemies.length + guards.length + 2);
+  const soft = canvasTexture(128, 128, g => { const fade = g.createRadialGradient(64, 64, 0, 64, 64, 64); fade.addColorStop(0, '#fff'); fade.addColorStop(0.45, 'rgba(255,255,255,.85)'); fade.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = fade; g.fillRect(0, 0, 128, 128); });
+  blobMesh = makePool(new THREE.PlaneGeometry(2.7, 2.7).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: soft, color: 0x1a1440, transparent: true, opacity: 0.5, depthWrite: false }), enemies.length + guards.length + 4);
   boltMesh = makePool(new THREE.BoxGeometry(0.13, 0.13, 1), new THREE.MeshBasicMaterial({ color: 0x9ff4ff }), bolts.length);
   scene.add(cashMesh, fakeMesh, giftMesh, coinMesh, particleMesh, puddleMesh, blobMesh, boltMesh);
   const ringGeo = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
@@ -994,7 +998,7 @@ function blast(x, z, radius, dmg, knock, freeze = 0, color = '#ffd98a') {
 function nearestEnemy(x, z, range, skip) {
   let best = null, bestD = range * range;
   for (const e of enemies) {
-    if (!e.active || e === skip || skip?.hits?.has(e.uid)) continue;
+    if (!e.active || e.ghost || e === skip || skip?.hits?.has(e.uid)) continue;
     const d = (e.x - x) ** 2 + (e.z - z) ** 2; if (d < bestD) { bestD = d; best = e; }
   }
   return best;
@@ -1036,8 +1040,8 @@ function hurtHero(base, dx, dz, force, grace = 0.85) {
   popup(hero.x, 4.2, hero.z, '-' + dmg, '#ff5a6a', 36); burst(hero.x, 2, hero.z, 12, 0xff3b4f, 8, 0.24); ui.hurt = Math.min(0.85, ui.hurt + 0.4); shake(0.45); hitstop(0.05); sfx('thud');
   if (hero.hp <= 0) {
     hero.hp = 0; stats.lostTo = wave.boss.type; shake(1); sfx('boom'); sfx('over');
-    for (const list of [shots, specials, fakes, coins]) for (const o of list) o.life = 0;
-    for (const o of specials) o.group.visible = false;
+    for (const list of [shots, fakes, coins]) for (const o of list) o.life = 0;
+    clearSpecials();
     for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
     clearBossAttacks();
     burst(hero.x, 2, hero.z, 90, 0x54d67a, 15, 0.34);
@@ -1067,26 +1071,30 @@ function gangsterEntry() {
 function goGiant() {
   if (game.state !== 'play' || game.paused || cut.on || giant.on || giant.charge < 100 || game.dying > 0) return;
   giant.on = true; giant.charge = 0; giant.left = CONFIG.GIANT.duration; stopClip('entry', 0.4); stopClip('sravanan', 0.4); // the newest power-up gets the music
-  if (CONFIG.CINEMATICS) startFilm('giant', 'Giant Bhai', 'Double size, double damage'); else { giantStomp(); announce('Giant Bhai', 'Double size, double damage'); }
+  if (CONFIG.CINEMATICS) startFilm('giant', 'Giant Bhai', 'Double size, double damage'); else { announce('Giant Bhai', 'Double size, double damage'); giantStomp(); }
 }
-function updateGiant(dt) { if (giant.on && wave.phase === 'fight' && (giant.left -= dt) <= 0) endGiant(); }
+function updateGiant(dt) { if (giant.on && wave.phase === 'fight' && aliveCount + wave.queue.length && (giant.left -= dt) <= 0) endGiant(); }
 function endGiant() {
   if (!giant.on) return;
   giant.on = false; giant.left = 0; sfx('shrink'); burst(hero.x, 3, hero.z, 36, 0xfff0c4, 8, 0.4, 4); // pffft
 }
 const ENTRY_LINES = ['Make way. He is paying.', 'Everybody look expensive', 'Cash only. No survivors.', 'Bhai has entered the chat'];
+// A power-up drags a glitched-away Santa back first, so it is never wasted on thin air.
+function pinBoss() { const e = wave.boss; if (e?.ghost) { e.ghost = false; e.state = 3; e.stateAt = 0.75; e.flash = 1; } }
 function entryBlast() {
-  const before = stats.kills, hp = wave.boss?.hp;
+  pinBoss(); const boss = wave.boss, reach = boss ? Math.max(CONFIG.ULT.radius, Math.hypot(boss.x - hero.x, boss.z - hero.z)) : CONFIG.ULT.radius; // a boss cannot simply stand too far away
+  const before = stats.kills, hp = boss?.hp;
   hero.y = hero.vy = 0; hero.spin = 0; hero.safe = 2; hero.stun = 0; hero.punch = 1.6; cam.kick = 0.7; ui.flash = 0.9;
   slowmo(CONFIG.ULT.slowmo, CONFIG.ULT.slowTime); shake(1); sfx(audio.clips.entry?.source ? 'boom' : 'ult'); $('bars').classList.add('on');
   for (let i = 0; i < 4; i++) ring(hero.x, hero.z, CONFIG.ULT.radius * (1.1 - i * 0.2), i % 2 ? 0xffe9a8 : 0xffc21a, 0.55 + i * 0.14, 0.25 + i * 0.6);
   for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; lightning(hero.x, 1, hero.z, hero.x + Math.sin(a) * 11, 0.4, hero.z + Math.cos(a) * 11); }
   burst(hero.x, 0.5, hero.z, 50, 0xffffff, 17, 0.4); burst(hero.x, 1, hero.z, 50, 0xffd23c, 20, 0.34);
   if (storm.on) storm.out = 0;
-  crowd = true; blast(hero.x, hero.z, CONFIG.ULT.radius, CONFIG.ULT.damage * (1 + (wave.n - 1) * 0.1), 26, 0, '#ffc93c'); crowd = false;
+  crowd = true; blast(hero.x, hero.z, reach, CONFIG.ULT.damage * (1 + (wave.n - 1) * 0.1), 26, 0, '#ffc93c'); crowd = false;
   hero.ult = 0; // spent last, so its own kills do not refill it
   const sold = stats.kills - before;
-  if (wave.boss) announce('Paid in full', `${BOSS_CARDS[wave.boss.type].name} felt ${Math.round(hp - wave.boss.hp)} of that`); else if (sold) announce('Paid in full', sold === 1 ? 'One deal closed' : sold + ' deals closed'); else announce('Paid in full', 'Everybody saw that');
+  if (boss) { if (boss.active) announce('Paid in full', `${BOSS_CARDS[boss.type].name} felt ${Math.round(hp - boss.hp)} of that`); } // a beaten boss already has his own banner
+  else if (sold) announce('Paid in full', sold === 1 ? 'One deal closed' : sold + ' deals closed'); else announce('Paid in full', 'Everybody saw that');
 }
 
 /* ---- Mukhathala Sravanan: movement ----
@@ -1232,7 +1240,7 @@ function updateAllyFilm(dt) {
 function liftCrowd(k, dt) { for (const e of enemies) if (e.active && !e.def.boss) { e.y = damp(e.y, k * (1.4 + (e.uid % 5) * 0.55), 4, dt); e.yaw += dt * 9 * k; e.run = 1; } } // caught in the wind
 // Buys the whole wave at once, including everyone still queueing at the gates. A boss loses a quarter of his health instead.
 function sravananStrike() {
-  let sold = 0; const boss = wave.boss;
+  pinBoss(); let sold = 0; const boss = wave.boss;
   shake(1); ui.flash = 1; sfx('boom', 0); sfx('chenda', 0);
   for (let i = 0; i < 5; i++) ring(ally.x, ally.z, 44 - i * 7, i % 2 ? 0xffffff : 0xffb52e, 1.15 - i * 0.12, 0.2 + i * 0.35);
   for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; lightning(ally.x, 0.6, ally.z, ally.x + Math.sin(a) * 15, 0.3, ally.z + Math.cos(a) * 15); }
@@ -1245,7 +1253,7 @@ function sravananStrike() {
     wave.queue.length = 0;
   }
   crowd = false;
-  ally.done = boss ? ['Mace delivered', BOSS_CARDS[boss.type].name + ' felt that one'] : ['Wave cleared', sold === 1 ? 'One guest shown out' : sold + ' guests shown out'];
+  ally.done = boss ? !boss.active ? BOSS_BEATEN[boss.type] : ['Mace delivered', BOSS_CARDS[boss.type].name + ' felt that one'] : ['Wave cleared', sold === 1 ? 'One guest shown out' : sold + ' guests shown out'];
 }
 function leaveAlly() { ally.mode = 'leave'; ally.t = 0; ally.y = 0; ally.spin = 0; allyRoot.visible = true; }
 function hideAlly() { stopClip('sravanan', 1.4); ally.mode = 'off'; allyRoot.visible = false; ally.trail.length = 0; trailMesh.visible = false; setBeam(0, 0, 0); }
@@ -1336,7 +1344,7 @@ function steerMarco(e, dt, look, hurry, angry, face, steer) {
     face(4); setMarco('stand'); steer(look.x, look.z, look.d > 4.6 ? d.speed * hurry : 0);
     if (e.timer <= 0) {
       e.timer = d.special / hurry; if (++e.combo % 3 === 0) { go(6, 0.55); e.thrown = 0; } else { go(4, 0.95 / hurry); e.again = false; sfx('rise'); }
-    } else if (look.d < 7 && e.attack <= 0) { go(1, 0.85 / hurry); addZone(e.x, e.z, d.slam, e.stateAt, d.dmg); }
+    } else if (look.d < 7 && e.attack <= 0) { go(1, 0.85 / hurry); addZone(e.x, e.z, d.slam, e.stateAt, d.dmg, e); }
   } else if (e.state === 1) { e.dx = e.dz = 0; setMarco(e.stateAt > 0.13 ? 'raise' : 'slam', e.stateAt > 0.13 ? 1.6 : 7); if (e.stateAt <= 0) { addQuake(e.x, e.z, d.quakeDmg); if (angry) e.second = 0.42; go(3, 0.9 / hurry); } }
   else if (e.state === 4) { // the lane follows Sheru until the last moment
     e.dx = e.dz = 0; setMarco('crouch', 1.2); if (e.stateAt > 0.28) { face(12); e.toX = Math.sin(e.yaw); e.toZ = Math.cos(e.yaw); }
@@ -1373,7 +1381,7 @@ function aimTarget() {
   const cone = Math.cos(CONFIG.GUN.coneDeg * Math.PI / 180), range = CONFIG.GUN.range;
   let best = null, bestScore = 1e9;
   for (const e of enemies) {
-    if (!e.active) continue;
+    if (!e.active || e.ghost) continue;
     const dx = e.x - hero.x, dz = e.z - hero.z, d = Math.hypot(dx, dz), dot = (dx * hero.aimX + dz * hero.aimZ) / (d || 1);
     if (d > range || (!input.touch && dot < cone && d > CONFIG.GUN.closeRange)) continue;
     // Thumbs only steer: on touch Sheru picks the target himself, favouring whoever is close to him or to the tree.
@@ -1384,7 +1392,7 @@ function aimTarget() {
 }
 
 /* ============================================================ SPAWNER / WAVES */
-const wave = { duel: false, rising: 0, ending: 0, fifths: 5, // rising, ending: seconds until Sahur's entrance and the finale
+const wave = { duel: false, lull: 0, rising: 0, ending: 0, fifths: 5, // lull: a short breath before the shop opens. rising, ending: seconds until Sahur's entrance and the finale
   n: 0, phase: 'fight', queue: [], timer: 0, gates: [], boss: null, shop: 0, chosen: false };
 const GATES = [0.5, 4.5, 8.5, 12.5].map(i => i / 16 * TAU);
 // Before a duel or the finale: no chaos, no extras, no other songs. Unused giant time is refunded.
@@ -1393,12 +1401,14 @@ function quietStage() {
   if (giant.on) { giant.charge = 100 * Math.max(0, giant.left) / CONFIG.GIANT.duration; endGiant(); }
   for (const e of enemies) if (e.active) { e.active = false; aliveCount--; burst(e.x, 1, e.z, 10, 0xffffff, 6, 0.26); } // a duel means a duel
   for (const c of coins) if (c.life > 0) { c.life = 0; game.coins++; } // pocketed, so they do not block the view
+  for (const list of [shots, popups]) for (const o of list) o.life = 0;
+  clearSpecials(); // nothing may hang in the air while a scene plays
   stopClip('entry', 0.3); stopClip('sravanan', 0.3); hideAlly(); // his music, his moment
 }
 function startWave(n) {
   const W = CONFIG.WAVES, count = Math.min(W.max, W.base + n * W.perWave), boss = n % W.bossEvery === 0 ? 'santa' : n % W.bossEvery === W.naqliOn ? 'naqli' : n % W.bossEvery === W.marcoOn ? 'marco' : null;
   wave.n = n; wave.phase = 'fight'; wave.boss = null; wave.timer = 0.2; $('shop').hidden = true;
-  wave.queue = []; wave.duel = false;
+  wave.queue = []; wave.duel = false; wave.lull = 0.9; $('touch').classList.remove('shopping');
   for (let i = 0; i < (boss ? 0 : count); i++) {
     const r = Math.random(), deer = n >= 2 ? Math.min(0.28, 0.08 + n * 0.035) : 0, snow = n >= 2 ? Math.min(0.26, 0.1 + n * 0.025) : 0.1;
     wave.queue.push(r < deer ? 'reindeer' : r < deer + snow ? 'snowman' : 'elf');
@@ -1421,14 +1431,14 @@ const DUEL_WEAPONS = [['🎹', 'a falling grand piano', 58, 'explode', 2.4, 'B f
 let lastDuelWeapon = null;
 function startDuel() {
   wave.duel = true; wave.fifths = 5; hero.hp = CONFIG.DUEL.heroHp; hero.safe = 1;
-  weapon.saved = weapon.item && { item: weapon.item, left: weapon.left }; // a paid order is put aside, not lost
+  if (weapon.item) weapon.saved.push({ item: weapon.item, left: weapon.left }); // a paid order is put aside, not lost
   weapon.duel = lastDuelWeapon = pick(DUEL_WEAPONS.filter(w => w !== lastDuelWeapon)); equip(weapon.duel, 'Yours for this fight. ' + weapon.duel.quip);
 }
 function endDuel() {
-  wave.boss = null; wave.duel = false; weapon.duel = weapon.item = null; hero.safe = 2;
+  const paid = weapon.item !== weapon.duel; // an order bought during the fight carries on
+  wave.boss = null; wave.duel = false; wave.lull = 1.2; weapon.duel = null; hero.safe = 2; clearSpecials(); if (!paid) resumeOrder();
   for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; }
   clearBossAttacks();
-  if (weapon.saved) { weapon.item = weapon.saved.item; weapon.left = weapon.saved.left; dressSpecials(weapon.item); weapon.saved = null; }
 }
 function updateWaves(dt) {
   if (wave.phase === 'shop') {
@@ -1446,7 +1456,7 @@ function updateWaves(dt) {
     if (all || wave.n === 1) burst(e.x, 0.5, e.z, 10, 0xffffff, 6, 0.3);
     wave.timer = Math.max(W.minInterval, W.interval - wave.n * W.intervalStep) * (all ? 0.6 : 1) * (wave.n === 1 && wave.queue.length > 9 ? 0.4 : 1);
   }
-  if (!wave.queue.length && aliveCount === 0 && !(game.dying > 0)) openShop();
+  if (!wave.queue.length && aliveCount === 0 && !(game.dying > 0) && (wave.lull -= dt) <= 0) openShop();
 }
 const POWERS = [
   { ico: '🧲', name: 'Gold chain magnet', text: 'Coins fly to you from twice as far', apply: () => { mods.magnet *= 2; } },
@@ -1467,11 +1477,12 @@ function openShop() {
     b.innerHTML = `<div class="ico">${p.ico}</div><b>${p.name}</b><span>${p.text}</span><kbd>${i + 1}</kbd>`; // static strings from POWERS only
     b.onclick = () => choosePower(i); return b;
   }));
-  $('cards').hidden = false; $('shop').hidden = false; sfx('buy');
+  for (const p of popups) p.life = 0; $('banner').classList.remove('slam'); // clear the counter first
+  $('cards').hidden = false; $('shop').hidden = false; $('touch').classList.add('shopping'); sfx('buy');
 }
 function choosePower(i) {
   if (game.state !== 'play' || game.paused || wave.phase !== 'shop' || wave.chosen || !offers[i]) return;
-  wave.chosen = true; wave.shop = Math.min(wave.shop, 2.2); offers[i].apply(); $('cards').hidden = true;
+  wave.chosen = true; wave.shop = Math.min(wave.shop, 2.2); offers[i].apply(); $('cards').hidden = true; $('touch').classList.remove('shopping');
   announce(offers[i].name, 'Put it on the card'); sfx('buy'); burst(hero.x, 3, hero.z, 30, 0xffd23c, 9, 0.28);
 }
 function hireGuard() {
@@ -1498,14 +1509,14 @@ function startCutscene(boss, angle) {
   // Sheru's close-up: look at him from Santa's side, unless that would put the camera inside the tree.
   let dx = Math.sin(angle) * LAND_AT - hero.x, dz = Math.cos(angle) * LAND_AT - hero.z, l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
   if (Math.hypot(hero.x + dx * 4, hero.z + dz * 4) < 7) { l = Math.hypot(hero.x, hero.z) || 1; dx = hero.x / l; dz = hero.z / l; }
-  cut.dx = dx; cut.dz = dz; hero.vx = hero.vz = hero.y = 0;
+  cut.dx = dx; cut.dz = dz; hero.vx = hero.vz = hero.y = 0; hero.scale = 1; // the shots are framed for his normal size
 }
 // Short scenes for Sheru himself. The world is frozen while they play.
 const ENTRY = { face: 0, rise: 0.62, drop: 1.66, end: 1.82 };
 const GROW = { wake: 0, grow: 0.8, stomp: 2.25, end: 3.35 }, GROW_AT = [0.8, 1.25, 1.7], GROW_TO = [1.35, 1.8, 2.3];
 function startFilm(kind, name, text) {
   Object.assign(cut, { on: true, kind, t: 0, boss: null, landed: false, shot: '', step: 0, foe: null, dx: -Math.sin(cam.yaw), dz: -Math.cos(cam.yaw), name, text });
-  document.body.classList.add('cut', 'film'); $('bars').classList.add('on'); $('banner').classList.remove('slam'); $('caption').textContent = '';
+  document.body.classList.add('cut', 'film'); $('bars').classList.add('on'); $('banner').classList.remove('slam'); $('caption').textContent = ''; $('hurt').style.opacity = ui.hurt = 0;
   const card = $('bossCard'); card.className = kind; card.children[0].textContent = name; card.children[1].textContent = text;
   hero.dash = 0; hero.vx = hero.vz = 0; if (kind === 'entry') Object.assign(storm, { on: true, t: -ENTRY.rise, out: -1, x: hero.x, z: hero.z });
 }
@@ -1527,7 +1538,7 @@ function updateEntryFilm(dt) {
 const DEFEAT = { hit: 0, fall: 0.45, gloat: 1.15, end: 4.2 };
 const GLOATS = { naqli: ['Like I said. The original.', 'I will keep the suit.', 'Send me the invoice.'], marco: ['No permit. No mercy.', 'Marco has validated your ticket.', 'The tree is parked here now.'], sahur: ['Tung. Tung. Tung. Goodnight.', 'You slept through your alarm.', 'I told you to wake up.'], santa: ['HO. HO. SOLD.', 'YOU ARE ON THE LIST NOW.', 'NO RETURNS. EVER.'] };
 function startDefeat() {
-  stopClip('entry', 0.4); stopClip('sravanan', 0.4);
+  stopClip('entry', 0.4); stopClip('sravanan', 0.4); endGiant(); hero.scale = 1;
   const e = wave.boss; startFilm('outbid', 'Outbid', BOSS_CARDS[e.type].name + ' owns the North Pole now'); cut.foe = e;
   let dx = e.x - hero.x, dz = e.z - hero.z; const l = Math.hypot(dx, dz) || 1, gap = e.type === 'naqli' ? 5 : e.type === 'sahur' ? 9 : 7.5; dx /= l; dz /= l;
   if (Math.hypot(hero.x + dx * gap, hero.z + dz * gap) < CONFIG.ARENA.treeRadius + e.def.radius + 0.8) { const r = Math.hypot(hero.x, hero.z) || 1; dx = hero.x / r; dz = hero.z / r; }
@@ -1563,6 +1574,7 @@ function updateGrowFilm(dt) {
   else poseSheru(air, cut.landed ? 1.002 + Math.max(0, 1 - (t - G.stomp - 0.42) * 2.4) : 2, cut.landed ? 0.22 * Math.exp(-(t - G.stomp - 0.42) * 4) : -0.15, 0, 0);
 }
 function giantStomp() {
+  pinBoss();
   shake(1); sfx('boom', 0); ui.flash = 0.55;
   ring(hero.x, hero.z, 15, 0xffc21a, 0.8); ring(hero.x, hero.z, 10, 0xffffff, 0.55); burst(hero.x, 0.4, hero.z, 70, 0xffffff, 18, 0.46);
   blast(hero.x, hero.z, 13, 32 * CONFIG.GIANT.damage * mods.damage, 22);
@@ -1770,14 +1782,14 @@ const SAHUR_POSES = { // bat: which way it points
   kneel:  { hips: [0, -0.2, -0.02], hipR: [0.15, 0, 0], spine: [0.25, 0, 0], chest: [0.25, 0, 0.08], head: [0.35, 0, 0.12], wr: [-0.12, 0.38, 0.17], wl: [0.16, 0.24, 0.16], fr: [-0.07, 0.072, -0.19], fl: [0.08, 0.072, 0.11], bat: [0, -0.86, 0.5] },
   flail:  { spine: [-0.25, 0, 0], chest: [-0.3, 0, 0], head: [-0.4, 0, 0.3], wr: [-0.24, 0.66, 0.1], wl: [0.25, 0.66, 0.1], fr: [-0.13, 0.2, 0.15], fl: [0.14, 0.16, 0.18], bat: [-0.8, 0.5, 0.3] },
 };
-const TIGER_POSES = { // gun: where the launcher is, dir: where it points
-  stand:   { hips: [0, 0, 0], hipR: [0, 0, 0], spine: [0, 0, 0], chest: [-0.03, 0, 0], head: [0, 0, 0], wr: [-0.11, 0.77, 0.075], wl: [0.165, 0.485, 0.04], pr: [-0.45, -1, -0.1], pl: [1, 0, -0.7], fr: [-0.07, 0.05, -0.02], fl: [0.07, 0.05, 0.02], gun: [-0.1, 0.875, -0.03], dir: [0.05, 0.3, 0.95] },
+const TIGER_POSES = { // gun: where the launcher is, dir: where it points, hold: 1 puts the left hand on it too. The right hand never lets go
+  stand:   { hips: [0, 0, 0], hipR: [0, 0, 0], spine: [0, 0, 0], chest: [-0.03, 0, 0], head: [0, 0, 0], wr: [-0.11, 0.77, 0.075], wl: [0.165, 0.485, 0.04], pr: [-0.45, -1, -0.1], pl: [1, 0, -0.7], fr: [-0.07, 0.05, -0.02], fl: [0.07, 0.05, 0.02], gun: [-0.1, 0.875, -0.03], dir: [0.05, 0.3, 0.95], hold: [0, 0, 0] },
   glasses: { chest: [-0.05, 0, 0], head: [0.12, 0, 0], wl: [0.115, 0.875, 0.115], pl: [1, -1, -0.2] },
-  aim:     { hips: [0, -0.03, 0.01], hipR: [0, -0.25, 0], spine: [0.04, -0.1, 0], chest: [0.04, -0.15, 0], head: [0.03, 0.4, -0.08], wr: [-0.105, 0.745, 0.145], pr: [-0.5, -1, 0], wl: [-0.035, 0.785, 0.215], pl: [0.5, -1, 0], fr: [-0.1, 0.05, -0.13], fl: [0.07, 0.05, 0.12], gun: [-0.1, 0.875, 0.05], dir: [0, 0.06, 1] },
-  recoil:  { hips: [0, -0.04, -0.04], hipR: [0, -0.25, 0], spine: [-0.12, -0.1, 0], chest: [-0.15, -0.15, 0], head: [0.05, 0.4, 0], wr: [-0.105, 0.77, 0.06], pr: [-0.5, -1, 0], wl: [-0.035, 0.86, 0.13], pl: [0.5, -1, 0], fr: [-0.1, 0.05, -0.16], fl: [0.07, 0.05, 0.12], gun: [-0.1, 0.9, -0.04], dir: [0, 0.35, 0.94] },
-  proud:   { chest: [-0.07, 0, 0], head: [-0.04, 0.12, 0], wr: [-0.2, 0.58, 0.075], pr: [-1, -0.6, -0.4], wl: [0.125, 0.52, 0.05], pl: [1, 0, -0.5], fr: [-0.075, 0.05, 0.01], fl: [0.085, 0.05, 0.02], gun: [-0.2, 0.52, 0.12], dir: [0, 1, -0.05] },
+  aim:     { hips: [0, -0.03, 0.01], hipR: [0, -0.25, 0], spine: [0.04, -0.1, 0], chest: [0.04, -0.15, 0], head: [0.03, 0.4, -0.08], wr: [-0.105, 0.745, 0.145], pr: [-0.5, -1, 0], wl: [-0.035, 0.785, 0.215], pl: [0.5, -1, 0], fr: [-0.1, 0.05, -0.13], fl: [0.07, 0.05, 0.12], gun: [-0.1, 0.875, 0.05], dir: [0, 0.06, 1], hold: [1, 0, 0] },
+  recoil:  { hips: [0, -0.04, -0.04], hipR: [0, -0.25, 0], spine: [-0.12, -0.1, 0], chest: [-0.15, -0.15, 0], head: [0.05, 0.4, 0], wr: [-0.105, 0.77, 0.06], pr: [-0.5, -1, 0], wl: [-0.035, 0.86, 0.13], pl: [0.5, -1, 0], fr: [-0.1, 0.05, -0.16], fl: [0.07, 0.05, 0.12], gun: [-0.1, 0.9, -0.04], dir: [0, 0.35, 0.94], hold: [1, 0, 0] },
+  proud:   { chest: [-0.07, 0, 0], head: [-0.04, 0.12, 0], wl: [0.125, 0.52, 0.05], pl: [1, 0, -0.5], fr: [-0.075, 0.05, 0.01], fl: [0.085, 0.05, 0.02], gun: [-0.1, 0.88, -0.03], dir: [0.02, 0.5, 0.87] },
 };
-const FIGURE_SPRING = { hips: [170, 0.75], hipR: [140, 0.85], spine: [120, 0.75], chest: [110, 0.7], head: [90, 0.55], wr: [160, 0.65], wl: [130, 0.65], pr: [60, 1], pl: [60, 1], fr: [240, 0.95], fl: [240, 0.95], bat: [150, 0.55], gun: [150, 0.8], dir: [130, 0.7] };
+const FIGURE_SPRING = { hips: [170, 0.75], hipR: [140, 0.85], spine: [120, 0.75], chest: [110, 0.7], head: [90, 0.55], wr: [160, 0.65], wl: [130, 0.65], pr: [60, 1], pl: [60, 1], fr: [240, 0.95], fl: [240, 0.95], bat: [150, 0.55], gun: [150, 0.8], dir: [130, 0.7], hold: [90, 1] };
 function makeFigure(joints, height, poses, held) {
   const f = { root: new THREE.Group(), body: new THREE.Group(), height, poses, held: held && new THREE.Vector3(...held).normalize(), rig: { joints, rest: {}, bones: {}, q: {}, p: {} }, cur: {}, vel: {}, gait: {}, skin: null, pose: 'stand', force: 1, on: false, film: false, x: 0, y: 0, z: 0, yaw: 0, tilt: 0, run: 0, phase: 0, flash: 0, frozen: false };
   for (const k in joints) { f.rig.rest[k] = new THREE.Vector3(...joints[k].slice(1)); f.rig.q[k] = new THREE.Quaternion(); f.rig.p[k] = new THREE.Vector3(); }
@@ -1801,16 +1813,34 @@ function animateFigure(f, dt) {
   springPose(f, pose, B, FIGURE_SPRING, h, f.force); poseFigure(f);
   if (f.skin) { f.skin.emissiveIntensity = 0.34 + f.flash * 0.9; f.skin.color.setRGB(f.frozen ? 0.4 : 1, f.frozen ? 0.9 : 1, f.frozen ? 1.8 : 1); }
 }
+// Puts a palm on one of the launcher's grips. The wrist bends to suit the grip, and the arm follows the wrist.
+const GRIPS = { R: { at: new THREE.Vector3(0, -0.072, 0.115), palm: new THREE.Vector3(0.02, -0.055, 0.01) }, L: { at: new THREE.Vector3(0, -0.067, 0.195), palm: new THREE.Vector3(-0.022, -0.052, 0.01) } };
+const gripAt = new THREE.Vector3(), gripUp = new THREE.Vector3(), handQ = new THREE.Quaternion(), wristAt = [0, 0, 0];
+function gripHand(side, wrist, pole, amount) {
+  const gun = rig.q.gun, G = GRIPS[side], fore = rig.q['fore' + side];
+  for (let i = 0; i < 3; i++) wristAt[i] = wrist[i];
+  for (let n = 0; ; n++) {
+    solveLimb('arm' + side, 'fore' + side, 'hand' + side, wristAt, pole); if (amount < 0.01) { handQ.copy(fore); break; }
+    gripUp.set(0, 1, 0).applyQuaternion(gun); _n.set(0, 0, 1).applyQuaternion(fore); handQ.setFromUnitVectors(_n, gripUp).multiply(fore); if (amount < 1) handQ.copy(_q2.copy(fore).slerp(handQ, amount));
+    if (n === 4) break;
+    gripAt.copy(G.at).applyQuaternion(gun).add(rig.bones.gun.position).sub(_n.copy(G.palm).applyQuaternion(handQ));
+    for (let i = 0; i < 3; i++) wristAt[i] = wrist[i] + (gripAt.getComponent(i) - wrist[i]) * amount;
+  }
+  setJoint('hand' + side, handQ);
+}
 function poseFigure(f) {
   rig = f.rig; const c = f.cur, P = rig.p, R = rig.rest, breathe = Math.sin(game.real * 1.9) * 0.012, mid = f.height * 0.45;
   f.root.rotation.set(f.tilt, f.yaw, 0); _v.set(0, mid, 0).applyEuler(f.root.rotation); f.root.position.set(f.x - _v.x, f.y + mid - _v.y, f.z - _v.z); // tumbles around his middle
   P.hips.copy(R.hips); P.hips.x += c.hips[0]; P.hips.y += c.hips[1]; P.hips.z += c.hips[2]; rig.bones.hips.position.copy(P.hips); setJoint('hips', euler(_q, c.hipR));
   const half = rig.joints.neck ? 0.5 : 1;
   for (const k of ['spine', 'chest', 'neck', 'head']) { if (!rig.joints[k]) continue; const r = k === 'neck' ? c.head : c[k], n = k === 'neck' || k === 'head' ? half : 1; placeJoint(k); euler(_q, [r[0] * n - (k === 'chest' ? breathe : 0), r[1] * n, r[2] * n]).premultiply(rig.q[rig.joints[k][0]]); setJoint(k, _q); }
-  solveLimb('armR', 'foreR', 'handR', c.wr, c.pr); solveLimb('armL', 'foreL', 'handL', c.wl, c.pl); setJoint('handL', _q.copy(rig.q.foreL));
-  if (f.held) { _d.fromArray(c.bat).normalize(); _n.copy(f.held).applyQuaternion(rig.q.foreR); _q.setFromUnitVectors(_n, _d).multiply(rig.q.foreR); } else _q.copy(rig.q.foreR);
-  setJoint('handR', _q);
-  if (rig.bones.gun) { rig.bones.gun.position.fromArray(c.gun); _d.fromArray(c.dir).normalize(); setJoint('gun', _q.setFromUnitVectors(_n.set(0, 0, 1), _d)); }
+  if (rig.bones.gun) {
+    rig.bones.gun.position.fromArray(c.gun); _d.fromArray(c.dir).normalize(); setJoint('gun', _q.setFromUnitVectors(_n.set(0, 0, 1), _d));
+    gripHand('R', c.wr, c.pr, 1); gripHand('L', c.wl, c.pl, clamp(c.hold[0], 0, 1));
+  } else {
+    solveLimb('armR', 'foreR', 'handR', c.wr, c.pr); solveLimb('armL', 'foreL', 'handL', c.wl, c.pl); setJoint('handL', _q.copy(rig.q.foreL));
+    _d.fromArray(c.bat).normalize(); _n.copy(f.held).applyQuaternion(rig.q.foreR); setJoint('handR', _q.setFromUnitVectors(_n, _d).multiply(rig.q.foreR));
+  }
   solveLimb('thighR', 'shinR', 'footR', c.fr, [-0.25, 0, 1]); solveLimb('thighL', 'shinL', 'footL', c.fl, [0.25, 0, 1]);
   for (const [k, y] of [['footR', c.fr[1]], ['footL', c.fl[1]]]) setJoint(k, euler(_q, [clamp((y - R[k].y) * 4, 0, 0.7), 0, 0]));
 }
@@ -1853,7 +1883,7 @@ function buildTiger() {
     put('thigh' + s, rod(R['thigh' + s], R['shin' + s], 0.05, 0.038, pants), smooth); put('shin' + s, rod(R['shin' + s], R['foot' + s], 0.038, 0.032, pants), smooth);
     put('foot' + s, [orb(0x17120f, R['foot' + s].x, 0.022, 0.022, 0.029, 0.022, 0.066), prim(BOX, 0x0c0908, R['foot' + s].x, 0.005, 0.02, 0, 0, 0, 0.05, 0.01, 0.125)], smooth);
   }
-  put('gun', [prim(PIPE, olive, 0, 0, 0.02, Math.PI / 2, 0, 0, 0.027, 0.4, 0.027), prim(HORN, olive, 0, 0, -0.205, Math.PI / 2, 0, 0, 0.045, 0.08, 0.045), prim(PIPE, 0x2b3322, 0, 0, 0.2, Math.PI / 2, 0, 0, 0.032, 0.03, 0.032), prim(PIPE, 0x2b3322, 0, 0, -0.06, Math.PI / 2, 0, 0, 0.031, 0.05, 0.031), prim(BOX, 0x1c1c20, 0, -0.06, 0.12, 0.2, 0, 0, 0.016, 0.08, 0.022), prim(BOX, 0x1c1c20, 0, -0.055, 0.2, 0.1, 0, 0, 0.016, 0.07, 0.02), prim(BOX, 0x1c1c20, 0.026, 0.04, 0.1, 0, 0, 0, 0.012, 0.03, 0.07), prim(PIPE, 0xd9263a, 0, 0, 0.17, Math.PI / 2, 0, 0, 0.0285, 0.012, 0.0285)], metal);
+  put('gun', [prim(PIPE, olive, 0, 0, 0.02, Math.PI / 2, 0, 0, 0.027, 0.4, 0.027), prim(HORN, olive, 0, 0, -0.205, Math.PI / 2, 0, 0, 0.045, 0.08, 0.045), prim(PIPE, 0x2b3322, 0, 0, 0.2, Math.PI / 2, 0, 0, 0.032, 0.03, 0.032), prim(PIPE, 0x2b3322, 0, 0, -0.06, Math.PI / 2, 0, 0, 0.031, 0.05, 0.031), prim(PIPE, 0x1c1c20, 0, -0.063, 0.115, 0, 0, 0, 0.0095, 0.09, 0.0115), prim(PIPE, 0x1c1c20, 0, -0.06, 0.195, 0, 0, 0, 0.0095, 0.085, 0.0115), prim(BOX, 0x1c1c20, 0.026, 0.04, 0.1, 0, 0, 0, 0.012, 0.03, 0.07), prim(PIPE, 0xd9263a, 0, 0, 0.17, Math.PI / 2, 0, 0, 0.0285, 0.012, 0.0285)], metal);
   warhead = put('gun', [prim(new THREE.ConeGeometry(1, 1, 20), 0xd9263a, 0, 0, 0.262, Math.PI / 2, 0, 0, 0.03, 0.09, 0.03)], metal);
   installFigure(tiger, root, k => nodes[k]);
 }
@@ -2107,7 +2137,11 @@ function finaleCamera(view) {
   else if (shot === 'ask') from(15.4 - k * 0.8, 2.9, 2.1, 10, -0.9, 2, 42, 0.02);
   else if (shot === 'buy') near(9, 0, 2.35, 4.2 - k * 0.6);
   else if (shot === 'sealed') from(12.7 - k * 0.4, 0.5, 1.5, 9, 0, 2.5, 42, -0.04);
-  else { const s = t - T.stand, push = 1 - Math.exp(-s * 0.55), sway = Math.sin(s * 0.21) * 2.2 * push, q = clamp((s - CREDITS_AT) / 1.6, 0, 1), aside = q * q * (3 - 2 * q); from(25 - push * 7.8 + tall * 9 + aside * (1 - tall) * 5, sway, 0.9 + push * 0.7, 9, tall ? 0 : -3.6 * aside, 3.6 - (tall ? 3.4 : 0.6) * aside, 46); }
+  else { // the last picture: from the SOLD sign to Sravanan's elbow, 13.8 metres wide, has to fit any screen, beside or above the text
+    const s = t - T.stand, push = 1 - Math.exp(-s * 0.55), sway = Math.sin(s * 0.21) * 1.4 * push, q = clamp((s - CREDITS_AT) / 1.6, 0, 1), aside = q * q * (3 - 2 * q), upright = camera.aspect < 1;
+    const half = Math.tan((upright ? 46 * 1.45 : 46) * Math.PI / 360) * camera.aspect, wide = Math.max(8.2, 6.9 / half), dist = wide + (upright ? 0 : Math.max(13.8, 6.9 / 0.58 / half) - wide) * aside;
+    from(9 + dist + (1 - push) * 7.8, sway - 1.5, 0.9 + push * 0.7, 9, -1.5 - (upright ? 0 : 0.3 * half * dist * aside), 3.6 - (upright ? 5 : 0.6) * aside, 46);
+  }
 }
 function keepRuling() { // the shop doors stay open: play on after winning
   if (!stats.won) return;
@@ -2142,7 +2176,7 @@ function drawChaos(taken) {
 }
 function updateChaos(dt) {
   if (chaos.active.length) { chaos.left -= dt; if (chaos.left <= 0) endChaos(); }
-  if (wave.phase !== 'fight') return;
+  if (wave.phase !== 'fight' || !(aliveCount + wave.queue.length)) return;
   chaos.timer -= dt;
   if (chaos.timer > 0 || chaos.active.length) return;
   const C = CONFIG.CHAOS, ids = [drawChaos([])]; if (Math.random() < C.stackChance) ids.push(drawChaos(ids));
@@ -2212,7 +2246,7 @@ async function resolveOrder(text) {
     return validateItem(res.ok ? await res.json() : null, text);
   } catch { return offlineItem(text); } finally { clearTimeout(timer); }
 }
-const weapon = { item: null, left: 0, cd: 0, duel: null, saved: null }; // duel: the free boss-fight weapon
+const weapon = { item: null, left: 0, cd: 0, duel: null, saved: [] }; // duel: the free boss-fight weapon
 let buyTicket = 0;
 const orderCost = () => CONFIG.BUY.cost + stats.orders.length * CONFIG.BUY.costStep;
 function openBuy() {
@@ -2242,9 +2276,12 @@ function equip(item, text = item.quip) {
   weapon.item = item; weapon.left = CONFIG.BUY.duration; dressSpecials(item);
   announce(item.emoji + ' ' + item.label, text); sfx('buy'); burst(hero.x, 3, hero.z, 40, SPECIAL_LOOK[item.behavior].color, 10, 0.3);
 }
+function clearSpecials() { for (const s of specials) { s.life = 0; s.group.visible = false; } }
+function resumeOrder() { // pick up an order that was put aside for a boss fight
+  const order = weapon.saved.pop(); weapon.item = order?.item ?? null; if (order) { weapon.left = order.left; dressSpecials(order.item); }
+}
 function dressSpecials(item) {
-  weapon.cd = 0.25;
-  for (const s of specials) { s.life = 0; s.group.visible = false; }
+  weapon.cd = 0.25; clearSpecials();
   specialMaterial.map?.dispose();
   specialMaterial.map = canvasTexture(128, 128, g => { g.font = '96px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(item.emoji, 64, 70); });
   specialMaterial.needsUpdate = true;
@@ -2266,7 +2303,7 @@ function updateWeapon(dt) {
   if (!weapon.item) return;
   if (weapon.item !== weapon.duel) weapon.left -= dt;
   weapon.cd -= dt;
-  if (weapon.left <= 0) { weapon.item = weapon.duel; if (weapon.item) { weapon.left = CONFIG.BUY.duration; dressSpecials(weapon.item); } return; }
+  if (weapon.left <= 0) { if (weapon.duel) { weapon.item = weapon.duel; weapon.left = CONFIG.BUY.duration; dressSpecials(weapon.item); } else resumeOrder(); return; }
   if (weapon.cd > 0) return;
   const target = aimTarget() || nearestEnemy(hero.x, hero.z, 22);
   if (!target) return;
@@ -2433,7 +2470,7 @@ function steerBoss(e, dt, rush) {
   else if (e.state === 2) { e.dx = e.toX * d.dash; e.dz = e.toZ * d.dash; e.yaw = Math.atan2(e.toX, e.toZ); burst(e.x, 1.4, e.z, 1, 0xff2438, 2, 0.3, 3); if (e.timer <= 0) { if (angry && !e.again) { e.again = true; e.state = 1; e.timer = 0.32; } else { e.again = false; e.state = 0; e.timer = 2 / hurry; } } }
   else { e.dx = e.dz = 0; if (e.timer <= 0) { e.state = 0; e.timer = 2.2 / hurry; e.lunge = 1; burst(e.x, 1, e.z, 40, 0xff2438, 14, 0.32); } }
 }
-function startStomp(e, time) { e.state = 1; e.stateAt = time; addZone(e.x, e.z, e.def.stomp, time, e.def.dmg); }
+function startStomp(e, time) { e.state = 1; e.stateAt = time; addZone(e.x, e.z, e.def.stomp, time, e.def.dmg, e); }
 function glitchAway(e) { e.state = 5; e.stateAt = 0.6; e.ghost = true; popup(e.x, 7, e.z, 'SANTA.EXE STOPPED', '#35e0ff', 34); sfx('zap', 0); burst(e.x, 3.5, e.z, 50, 0xd42bd0, 11, 0.4, 0); burst(e.x, 3.5, e.z, 50, 0x35e0ff, 11, 0.4, 0); ring(e.x, e.z, 5, 0x35e0ff, 0.4); }
 function glitchBack(e, hurry) { // behind Sheru, wherever there is room, with a stomp already on the way
   const back = Math.atan2(-hero.aimX, -hero.aimZ); let x = e.x, z = e.z;
@@ -2449,14 +2486,14 @@ function startLeap(e) {
   let x = hero.x + hero.vx * 0.45, z = hero.z + hero.vz * 0.45; const r = Math.hypot(x, z) || 1, k = clamp(r, CONFIG.ARENA.treeRadius + 3, CONFIG.ARENA.radius - 1) / r; x *= k; z *= k;
   e.state = 2; e.stateAt = 1.05; e.fromX = e.x; e.fromZ = e.z; e.toX = x; e.toZ = z; e.yaw = Math.atan2(x - e.x, z - e.z); addZone(x, z, e.def.leap, 1.05, e.def.leapDmg); sfx('dash');
 }
-function addZone(x, z, r, time, dmg) {
+function addZone(x, z, r, time, dmg, owner = null) { // owner: whoever is winding up. Freezing them pauses the circle too
   const o = zones.find(q => q.life <= 0); if (!o) return;
-  Object.assign(o, { x, z, r, dmg, life: time, max: time });
+  Object.assign(o, { x, z, r, dmg, owner, life: time, max: time });
   for (const m of [o.edge, o.fill]) { m.position.set(x, m === o.edge ? 0.13 : 0.11, z); m.visible = true; } o.edge.scale.set(r, 1, r); o.fill.scale.set(0.01, 1, 0.01);
 }
 function updateZones(dt) {
   for (const o of zones) {
-    if (o.life <= 0) continue;
+    if (o.life <= 0 || o.owner?.freeze > 0) continue;
     o.life -= dt; const k = o.r * clamp(1 - o.life / o.max, 0.01, 1); o.fill.scale.set(k, 1, k);
     if (o.life > 0) continue;
     o.edge.visible = o.fill.visible = false; ring(o.x, o.z, o.r * 1.1, 0xff2438, 0.4); burst(o.x, 0.4, o.z, 34, 0xffffff, 12, 0.3); shake(0.6); sfx('boom', 0.1);
@@ -2704,6 +2741,9 @@ function drawEntities() {
   for (const f of [sahur, tiger]) if (f.film || f === tiger) if (f.on) blobMesh.setMatrixAt(blobs++, _m.makeScale(f.height * 0.2, 1, f.height * 0.2).setPosition(f.x, 0.05, f.z));
   for (const type in enemyMeshes) for (const part of enemyMeshes[type]) { flushPool(part.mesh, counts[type]); part.poses[0].needsUpdate = part.poses[1].needsUpdate = true; }
   for (const g of guards) if (g.active) blobMesh.setMatrixAt(blobs++, _m.makeScale(0.8, 1, 0.8).setPosition(g.x, 0.05, g.z));
+  const lying = Math.max(0, -heroRoot.rotation.x), shade = (x, z, y, r) => { r /= 1 + y * 0.12; blobMesh.setMatrixAt(blobs++, _m.makeScale(r, 1, r).setPosition(x, 0.05, z)); };
+  shade(hero.x - Math.sin(hero.yaw) * lying, hero.z - Math.cos(hero.yaw) * lying, hero.y, (1 + lying * 0.4) * hero.scale);
+  if (allyRoot.visible) shade(ally.x, ally.z, ally.y, CONFIG.ALLY.height * 0.27);
   flushPool(blobMesh, blobs);
 
   let n = 0, m = 0;
@@ -2745,7 +2785,8 @@ function updateHud(rdt) {
   setText('hpLabel', wave.duel ? 'Sheru HP' : 'Tree HP'); $('treeBox').classList.toggle('duel', wave.duel); setText('hpText', Math.ceil(hp) + ' / ' + maxHp); setFill(fills.hp, hp / maxHp); $('hpBar').classList.toggle('low', hp < maxHp * 0.3);
   const buffs = Math.min(stats.hung, CONFIG.ORNAMENT.max);
   setText('ornLine', wave.duel ? 'The tree is safe. Coins heal you.' : `${stats.hung} ornaments: +${Math.ceil(buffs / 2) * CONFIG.ORNAMENT.hp * 2} HP, +${Math.round(Math.floor(buffs / 2) * CONFIG.ORNAMENT.fire * 200)}% throw speed`);
-  setText('wave', wave.phase === 'shop' ? 'Shopping Break' : wave.boss ? 'Boss fight' : `Wave ${wave.n} · ${wave.queue.length + aliveCount} left`);
+  const left = wave.queue.length + aliveCount;
+  setText('wave', wave.phase === 'shop' ? 'Shopping Break' : wave.boss || wave.rising > 0 || wave.ending > 0 ? 'Boss fight' : left ? `Wave ${wave.n} · ${left} left` : `Wave ${wave.n} cleared`);
   setText('score', game.score.toLocaleString('en')); setText('coins', game.coins + ' coins'); const mult = scoreMult(); setText('mult', mult > 1 ? '×' + mult : '');
   $('chaosTag').hidden = !chaos.active.length;
   if (chaos.active.length) { const label = chaos.active.map(id => CHAOS_EVENTS[id].name).join(' + '); if (ui.cache.get('chaos') !== label) { ui.cache.set('chaos', label); $('chaosTag').children[0].textContent = label; } setFill(fills.chaos, chaos.left / CONFIG.CHAOS.duration); }
@@ -2796,11 +2837,11 @@ function drawOverlay(rdt) {
   }
   drawTargetMarker(g, W, H);
   // Radar: up is always where the camera looks.
-  const R = input.touch ? 36 : Math.min(62, W * 0.09), cx = input.touch ? R + 18 : W - R - 20, cy = input.touch ? (W < H ? 138 : 98) + R : H - R - 20, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), k = R / 38;
+  const R = input.touch ? 36 : Math.min(62, W * 0.09), cx = input.touch ? R + 18 : W - R - 20, cy = input.touch ? (W < H ? 160 : 98) + R : H - R - 20, s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), k = R / 38;
   g.globalAlpha = 0.72; g.fillStyle = '#140f2e'; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill(); g.globalAlpha = 1; g.lineWidth = 2; g.strokeStyle = '#fff8ec'; g.stroke();
   const dot = (x, z, r, color) => { const dx = -c * x + s * z, dy = s * x + c * z; g.fillStyle = color; g.beginPath(); g.arc(cx + clamp(dx * k, -R + 3, R - 3), cy - clamp(dy * k, -R + 3, R - 3), r, 0, TAU); g.fill(); };
   dot(0, 0, 6, tree.shake > 0.1 ? '#fff' : '#54d67a');
-  for (const e of enemies) if (e.active) dot(e.x, e.z, e.def.boss ? 6 : 2.6, e.type === 'gift' ? '#ff7ae8' : '#ff5a6a');
+  for (const e of enemies) if (e.active && !e.ghost) dot(e.x, e.z, e.def.boss ? 6 : 2.6, e.type === 'gift' ? '#ff7ae8' : '#ff5a6a');
   dot(hero.x, hero.z, 4.5, '#ffc93c');
 }
 function setPaused(on) {
@@ -2824,7 +2865,7 @@ function gameOver() {
   $('finalScore').textContent = game.score.toLocaleString('en'); $('finalBest').textContent = record ? `Your highest score so far. You reached wave ${wave.n}` : `Best: ${ui.best.toLocaleString('en')}. You reached wave ${wave.n}`;
   $('over').classList.toggle('won', stats.won); $('rule').hidden = !stats.won; $('bars').classList.remove('on'); $('caption').textContent = '';
   $('overTitle').textContent = stats.won ? 'Sold!' : stats.lostTo ? 'Outbid' : 'Bankrupt'; $('lostLine').textContent = stats.won ? 'Sheru Bhai won. The North Pole is his.' : stats.lostTo ? BOSS_CARDS[stats.lostTo].name + ' won. Sheru Bhai lost.' : 'The tree is gone. Sheru Bhai lost.';
-  $('verdict').textContent = verdict(); $('hud').hidden = true; $('touch').hidden = true; $('buy').hidden = true; $('over').hidden = false; $('again').focus();
+  $('verdict').textContent = verdict(); $('hud').hidden = true; $('touch').hidden = true; $('buy').hidden = true; $('over').hidden = false; $('over').focus(); // not the button: Space is also dash, and would restart at once
 }
 function startGame() {
   initAudio(); for (const name in audio.clips) stopClip(name, 0.1);
@@ -2835,12 +2876,12 @@ function startGame() {
   Object.assign(mods, { damage: 1, shots: 1, magnet: 1, fire: 1, speed: 1, guards: 0 });
   Object.assign(stats, { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null, won: false });
   for (const e of enemies) e.active = false; aliveCount = 0;
-  for (const list of [shots, fakes, specials, coins, particles, puddles, bolts, popups]) for (const o of list) o.life = 0;
-  for (const s of specials) s.group.visible = false;
+  for (const list of [shots, fakes, coins, particles, puddles, bolts, popups]) for (const o of list) o.life = 0;
+  clearSpecials();
   for (const r of rings) { r.life = 0; r.mesh.visible = false; }
   for (const g of guards) { g.active = false; g.x = g.z = 0; g.root.visible = false; }
   ornaments.length = 0; freeSpots = shuffle(Array.from({ length: CONFIG.ORNAMENT.max }, (_, i) => i));
-  weapon.item = weapon.duel = weapon.saved = null; wave.duel = false; for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; } clearBossAttacks();
+  weapon.item = weapon.duel = null; weapon.saved.length = 0; wave.duel = false; for (const z of zones) { z.life = 0; z.edge.visible = z.fill.visible = false; } clearBossAttacks();
   Object.assign(giant, { on: false, left: 0, charge: CONFIG.GIANT.startCharge }); ally.cd = CONFIG.ALLY.firstWait; hideAlly();
   endChaos(); chaos.last = []; chaos.deck = []; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
   for (const id of ['title', 'over', 'paused', 'buy']) $(id).hidden = true;
@@ -2849,18 +2890,28 @@ function startGame() {
 }
 
 /* ---- Main loop ---- */
-const clock = { last: performance.now(), slowFrames: 0, frames: 0, ratio: 1 };
+const clock = { last: performance.now(), slowFrames: 0, frames: 0, ratio: 1, calm: 0, patience: 3, raised: false, warm: false };
 function resize() {
-  ui.w = innerWidth; ui.h = innerHeight; overlay.width = ui.w; overlay.height = ui.h;
-  const ratio = Math.min(devicePixelRatio, CONFIG.FX.maxPixelRatio) * clock.ratio;
+  ui.w = innerWidth; ui.h = innerHeight; const sharp = Math.min(devicePixelRatio, CONFIG.FX.maxPixelRatio), ratio = sharp * clock.ratio;
+  overlay.width = Math.round(ui.w * sharp); overlay.height = Math.round(ui.h * sharp); ctx2d.setTransform(sharp, 0, 0, sharp, 0, 0);
   renderer.setPixelRatio(ratio); renderer.setSize(ui.w, ui.h, false); camera.aspect = ui.w / ui.h; camera.updateProjectionMatrix(); if (snowMaterial) snowMaterial.uniforms.px.value = ratio;
 }
-function adaptQuality(ms) { // drop resolution a step when a machine cannot hold about 50fps
+function adaptQuality(ms) { // drop resolution a step when a machine cannot hold about 50fps, and take it back once it can
   if (game.state !== 'play' || ms > 200) return;
   clock.frames++; if (ms > 21) clock.slowFrames++;
   if (clock.frames < 150) return;
-  if (clock.slowFrames > 90 && clock.ratio > 0.5) { clock.ratio = Math.max(0.5, clock.ratio - 0.17); resize(); }
+  if (clock.slowFrames > 90 && clock.ratio > 0.5) { // sharpened too early? Then wait twice as long before the next try
+    if (clock.raised) clock.patience = Math.min(24, clock.patience * 2);
+    clock.raised = false; clock.calm = 0; clock.ratio = Math.max(0.5, clock.ratio - 0.17); resize();
+  } else if (clock.slowFrames > 15) clock.calm = 0;
+  else if (clock.ratio < 1 && ++clock.calm >= clock.patience) { clock.calm = 0; clock.raised = true; clock.ratio = Math.min(1, clock.ratio + 0.17); resize(); }
   clock.frames = clock.slowFrames = 0;
+}
+// Draws everything once, hidden things too, so nothing has to be prepared in the middle of a fight.
+function warmUp() {
+  clock.warm = false; if (game.state === 'title') dressSpecials(BANK[0]);
+  const hidden = []; scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+  renderer.render(scene, camera); for (const o of hidden) o.visible = false;
 }
 function frame(now) {
   requestAnimationFrame(frame);
@@ -2877,6 +2928,7 @@ function frame(now) {
   drawEntities();
   if (game.state === 'play' && !cut.on) updateHud(game.paused ? 0 : rdt);
   drawOverlay(game.paused ? 0 : rdt);
+  if (clock.warm) warmUp();
   renderer.render(scene, camera);
 }
 // The version is the ?v= on the script tag in index.html. Raise it with every release.
