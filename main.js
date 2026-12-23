@@ -74,6 +74,7 @@ const CONFIG = {
   },
   COINS: { magnet: 4 },
   CAMERA: { distance: 11, height: 7.8, lookAhead: 5, fov: 62, orbit: 3.2, edgePan: 0.85, mouseLook: 0.0032 },
+  GROUND: { relief: 1, drifts: 1.5, prints: true, refill: 40 }, // displacement mapping: height of the relief (0 = flat), metres of snow round the edge, footprints and craters, seconds until they fill up
   FX: { particles: 420, coins: 130, projectiles: 130, snow: 1400, maxPixelRatio: 2, shake: 1 },
 };
 const BEHAVIORS = ['pierce', 'explode', 'homing', 'boomerang', 'orbit', 'chain_lightning', 'freeze', 'bounce'];
@@ -501,6 +502,58 @@ function findOrnamentSpots() {
 /* ---- Environment ---- */
 const bulbs = [];
 let bulbMesh, windowMaterial, groundMaterial, snowMaterial, starSprite;
+/* The ground is displacement mapped. A height texture in metres, 0 being where feet stand, moves its vertices and bends its light:
+   `base` holds the untouched tiles, snow and drifts, `live` is the same with footprints and craters pressed into it. */
+const GROUND_R = 62, STONE = -0.09, PRESS_CAP = 200, presses = [];
+const terrain = { live: null, base: null, scene: new THREE.Scene(), eye: new THREE.Camera(), fill: null, stamps: null, fresh: true, next: 0 };
+const flatPass = (fragmentShader, uniforms) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms, fragmentShader, depthTest: false, depthWrite: false, transparent: true, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }' })); m.frustumCulled = false; return m; };
+function buildTerrain(small) {
+  if (!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float')) return; // very old graphics: the ground stays flat
+  const size = small ? 1024 : 2048, target = mips => new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: mips, minFilter: mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  terrain.base = target(false); terrain.live = target(true); terrain.live.texture.anisotropy = 4;
+  const relief = flatPass(`varying vec2 vUv;
+    float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y); }
+    float fbm(vec2 p) { return noise(p) * .55 + noise(p * 2.3 + 7.) * .28 + noise(p * 5.1 + 3.) * .17; }
+    void main() {
+      vec2 w = (vUv - .5) * vec2(${2 * GROUND_R}., -${2 * GROUND_R}.); float r = length(w);
+      // The same rings of tiles as the colour texture: 22 pixels a ring out of 1024, the last 2 of them groove.
+      float px = r * 1024. / ${2 * GROUND_R}., ring = ceil(px / 22.), across = fract(px / 22.) * 22., turn = fract(atan(w.y, w.x) / ${TAU}) * ring * 8., along = fract(turn) / .94;
+      float edge = min(across - 2., 22. - across) * .12, side = min(along, 1. - along) * r * .8 / ring, tile = ${STONE} - .045 * (1. - smoothstep(0., .1, min(edge, side))) + (hash(vec2(floor(turn), ring)) - .5) * .02;
+      if (ring > 12.) tile = ${STONE};
+      float bank = fbm(w * .22 + 20.) + .1 * noise(w * 2.1), snow = -.2 + .2 * smoothstep(.44, .54, bank) + .05 * fbm(w * .9); snow = mix(snow, .0, smoothstep(26., 31., r));
+      float h = min(max(tile, snow), .035);
+      float gate = abs(mod(atan(w.x, w.y) - ${Math.PI / 16} + ${Math.PI / 4}, ${Math.PI / 2}) - ${Math.PI / 4}), clear = smoothstep(6.5, 11., sin(min(gate, 1.5)) * r); // enemies walk in through four gates
+      h += ${CONFIG.GROUND.drifts.toFixed(2)} * smoothstep(29.5, 41., r) * clear * (.3 + fbm(w * .16));
+      gl_FragColor = vec4(h, 0., 0., 1.);
+    }`, {});
+  const once = new THREE.Scene(); once.add(relief); renderer.setRenderTarget(terrain.base); renderer.render(once, terrain.eye); renderer.setRenderTarget(null);
+  relief.geometry.dispose(); relief.material.dispose();
+  terrain.fill = flatPass('uniform sampler2D base; uniform float amount; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(base, vUv).x, 0., 0., amount); }', { base: { value: terrain.base.texture }, amount: { value: 1 } });
+  terrain.stamps = makePool(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide,
+    blending: THREE.CustomBlending, blendEquation: THREE.MinEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, // keeps whichever is lower, so prints never stack up into holes
+    vertexShader: `varying vec2 at, spot; void main() { vec4 w = instanceMatrix * vec4(position, 1.); at = position.xz; spot = instanceMatrix[3].xz; gl_Position = vec4(w.x / ${GROUND_R}., -w.z / ${GROUND_R}., 0., 1.); }`,
+    fragmentShader: `varying vec2 at, spot; void main() { float a = atan(at.y, at.x), d = length(at) * (1.06 + .05 * sin(a * 5. + spot.x * 3.) + .04 * sin(a * 9. + spot.y * 4.)); if (d > 1.) discard; gl_FragColor = vec4(mix(${STONE}, .1, smoothstep(.62, 1., d)), 0., 0., 1.); }` }), PRESS_CAP);
+  terrain.stamps.renderOrder = 1; terrain.scene.add(terrain.fill, terrain.stamps);
+}
+function press(x, z, yaw, wide, long = wide) { if (CONFIG.GROUND.prints && presses.length < PRESS_CAP * 5) presses.push(x, z, yaw, wide, long); }
+// Left and right footprints along whatever path somebody walks. A plough leaves one unbroken track instead.
+function tread(who, x, z, y, size, stride, plough = false) {
+  const dx = x - (who.trodX ?? 1e9), dz = z - who.trodZ, d = Math.hypot(dx, dz);
+  if (d < stride) return;
+  who.trodX = x; who.trodZ = z; if (d > 4 || y > 0.3) return;
+  const side = plough ? 0 : (who.trodSide = -(who.trodSide || 1)) * size * 0.9 / d; press(x + dz * side, z - dx * side, Math.atan2(dx, dz), size, plough ? size : size * 1.6);
+}
+function updateTerrain() {
+  if (!terrain.live) { presses.length = 0; return; }
+  const refill = terrain.fresh || game.real >= terrain.next;
+  if (!refill && !presses.length) return;
+  terrain.fill.visible = refill;
+  if (refill) { terrain.fill.material.uniforms.amount.value = terrain.fresh ? 1 : 0.25 / CONFIG.GROUND.refill * 3; terrain.next = game.real + 0.25; terrain.fresh = false; }
+  let n = 0; for (let i = 0; i < presses.length; i += 5) terrain.stamps.setMatrixAt(n++, _m.makeRotationY(presses[i + 2]).scale(_s.set(presses[i + 3], 1, presses[i + 4])).setPosition(presses[i], 0, presses[i + 1]));
+  presses.length = 0; flushPool(terrain.stamps, n);
+  renderer.autoClear = false; renderer.setRenderTarget(terrain.live); renderer.render(terrain.scene, terrain.eye); renderer.setRenderTarget(null); renderer.autoClear = true;
+}
 function canvasTexture(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
@@ -514,14 +567,23 @@ function buildEnvironment() {
       g.fillStyle = (i + r) % 2 ? '#aebbe0' : (r % 4 === 0 ? '#e0a0a8' : '#c3cdec');
       g.beginPath(); g.arc(c, c, R, a, a2); g.arc(c, c, R0, a2, a, true); g.fill();
     }
-    for (let i = 0; i < 420; i++) {
-      const x = rand(w), y = rand(w), r = rand(8, 48), gr = g.createRadialGradient(x, y, 0, x, y, r);
-      gr.addColorStop(0, 'rgba(244,248,255,.75)'); gr.addColorStop(1, 'rgba(244,248,255,0)');
-      g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
-    }
   });
+  const small = matchMedia('(pointer: coarse)').matches; buildTerrain(small);
   groundMaterial = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.9 });
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(62, 64), groundMaterial);
+  if (terrain.live) {
+    Object.assign(groundMaterial, { displacementMap: terrain.live.texture, displacementScale: CONFIG.GROUND.relief });
+    groundMaterial.onBeforeCompile = shader => { // snow lies wherever the ground is higher than the stone, and slopes catch the light a bit more than they really would
+      const step = 1.5 / terrain.live.width;
+      shader.fragmentShader = 'uniform sampler2D displacementMap;\n' + shader.fragmentShader
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          float high = texture2D(displacementMap, vMapUv).x;
+          diffuseColor.rgb = mix(diffuseColor.rgb * mix(.5, 1., smoothstep(-.13, -.09, high)), diffuse * vec3(.94, .97, 1.03) * mix(.75, 1., smoothstep(-.07, .0, high)), smoothstep(-.08, -.055, high));`)
+        .replace('#include <normal_fragment_maps>', `vec2 e = vec2(${step.toFixed(6)}, 0.);
+          vec2 slope = vec2(texture2D(displacementMap, vMapUv + e.xy).x - texture2D(displacementMap, vMapUv - e.xy).x, texture2D(displacementMap, vMapUv + e.yx).x - texture2D(displacementMap, vMapUv - e.yx).x) * ${(1.8 * CONFIG.GROUND.relief / (2 * step * 2 * GROUND_R)).toFixed(4)};
+          normal = normalize((viewMatrix * vec4(-slope.x, 1., slope.y, 0.)).xyz);`);
+    };
+  }
+  const ground = new THREE.Mesh(new THREE.RingGeometry(0, GROUND_R, small ? 160 : 320, small ? 90 : 180), groundMaterial);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
   const names = ['404 TOYS', 'SLOP & SHOP', 'GULAB JAMUN PRO', 'SIX FINGER GLOVES', 'BHAI BURGER', 'CHAIN REACTION', 'UNCANNY VALET', 'REFUND? NO.', 'SNOW BIG DEAL', 'EMI FOR ELVES', 'GPU SWEETS', 'FAKE ROLEX REAL'];
@@ -1082,7 +1144,7 @@ const ENTRY_LINES = ['Make way. He is paying.', 'Everybody look expensive', 'Cas
 // A power-up drags a glitched-away Santa back first, so it is never wasted on thin air.
 function pinBoss() { const e = wave.boss; if (e?.ghost) { e.ghost = false; e.state = 3; e.stateAt = 0.75; e.flash = 1; } }
 function entryBlast() {
-  pinBoss(); const boss = wave.boss, reach = boss ? Math.max(CONFIG.ULT.radius, Math.hypot(boss.x - hero.x, boss.z - hero.z)) : CONFIG.ULT.radius; // a boss cannot simply stand too far away
+  press(hero.x, hero.z, 0, 5); pinBoss(); const boss = wave.boss, reach = boss ? Math.max(CONFIG.ULT.radius, Math.hypot(boss.x - hero.x, boss.z - hero.z)) : CONFIG.ULT.radius; // a boss cannot simply stand too far away
   const before = stats.kills, hp = boss?.hp;
   hero.y = hero.vy = 0; hero.spin = 0; hero.safe = 2; hero.stun = 0; hero.punch = 1.6; cam.kick = 0.7; ui.flash = 0.9;
   slowmo(CONFIG.ULT.slowmo, CONFIG.ULT.slowTime); shake(1); sfx(audio.clips.entry?.source ? 'boom' : 'ult'); $('bars').classList.add('on');
@@ -1240,7 +1302,7 @@ function updateAllyFilm(dt) {
 function liftCrowd(k, dt) { for (const e of enemies) if (e.active && !e.def.boss) { e.y = damp(e.y, k * (1.4 + (e.uid % 5) * 0.55), 4, dt); e.yaw += dt * 9 * k; e.run = 1; } } // caught in the wind
 // Buys the whole wave at once, including everyone still queueing at the gates. A boss loses a quarter of his health instead.
 function sravananStrike() {
-  pinBoss(); let sold = 0; const boss = wave.boss;
+  press(ally.x, ally.z, 0, 7); pinBoss(); let sold = 0; const boss = wave.boss;
   shake(1); ui.flash = 1; sfx('boom', 0); sfx('chenda', 0);
   for (let i = 0; i < 5; i++) ring(ally.x, ally.z, 44 - i * 7, i % 2 ? 0xffffff : 0xffb52e, 1.15 - i * 0.12, 0.2 + i * 0.35);
   for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; lightning(ally.x, 0.6, ally.z, ally.x + Math.sin(a) * 15, 0.3, ally.z + Math.cos(a) * 15); }
@@ -1574,7 +1636,7 @@ function updateGrowFilm(dt) {
   else poseSheru(air, cut.landed ? 1.002 + Math.max(0, 1 - (t - G.stomp - 0.42) * 2.4) : 2, cut.landed ? 0.22 * Math.exp(-(t - G.stomp - 0.42) * 4) : -0.15, 0, 0);
 }
 function giantStomp() {
-  pinBoss();
+  press(hero.x, hero.z, 0, 6); pinBoss();
   shake(1); sfx('boom', 0); ui.flash = 0.55;
   ring(hero.x, hero.z, 15, 0xffc21a, 0.8); ring(hero.x, hero.z, 10, 0xffffff, 0.55); burst(hero.x, 0.4, hero.z, 70, 0xffffff, 18, 0.46);
   blast(hero.x, hero.z, 13, 32 * CONFIG.GIANT.damage * mods.damage, 22);
@@ -2496,7 +2558,7 @@ function updateZones(dt) {
     if (o.life <= 0 || o.owner?.freeze > 0) continue;
     o.life -= dt; const k = o.r * clamp(1 - o.life / o.max, 0.01, 1); o.fill.scale.set(k, 1, k);
     if (o.life > 0) continue;
-    o.edge.visible = o.fill.visible = false; ring(o.x, o.z, o.r * 1.1, 0xff2438, 0.4); burst(o.x, 0.4, o.z, 34, 0xffffff, 12, 0.3); shake(0.6); sfx('boom', 0.1);
+    o.edge.visible = o.fill.visible = false; press(o.x, o.z, 0, o.r); ring(o.x, o.z, o.r * 1.1, 0xff2438, 0.4); burst(o.x, 0.4, o.z, 34, 0xffffff, 12, 0.3); shake(0.6); sfx('boom', 0.1);
     const dx = hero.x - o.x, dz = hero.z - o.z, l = Math.hypot(dx, dz);
     if (l < o.r + 0.3 && hero.y < 3) hurtHero(o.dmg, dx / (l || 1), dz / (l || 1), 26);
   }
@@ -2735,16 +2797,18 @@ function drawEntities() {
     const i = counts[e.type]++, f = 1 + e.flash * 3;
     if (e.freeze > 0) _c.setRGB(0.35 * f, 0.9 * f, 2.2 * f); else if (e.type === 'gift') { const g = Math.sin(game.time * 20 + e.uid) > 0; _c.setRGB(g ? 2 : 0.5, 0.3, 1.8); } else if (e.type === 'santa' && ox) _c.setRGB(0.5, 2, 2.6); else _c.setRGB(f, f, f);
     for (const part of enemyMeshes[e.type] || []) { part.mesh.setMatrixAt(i, _m2.multiplyMatrices(_m, part.matrix)); part.mesh.setColorAt(i, _c); part.poses[0].setXYZW(i, p, e.run, act, e.lag); part.poses[1].setXYZW(i, twist, e.bow + e.lunge * (e.type === 'naqli' ? 0.12 : 0.45), e.freeze > 0 ? 0 : 1, 0); }
+    if (e.type !== 'gift') tread(e, e.x, e.z, e.y, e.type === 'snowman' ? 0.75 : Math.max(0.2, e.def.radius * 0.24), e.type === 'snowman' ? 0.4 : e.def.radius * 0.9 + 0.25, e.type === 'snowman');
     const b = e.def.radius * 1.15 / (1 + e.y * 0.12); blobMesh.setMatrixAt(blobs++, _m.makeScale(b, 1, b).setPosition(e.x, 0.05, e.z));
   }
   drawHusk();
-  for (const f of [sahur, tiger]) if (f.film || f === tiger) if (f.on) blobMesh.setMatrixAt(blobs++, _m.makeScale(f.height * 0.2, 1, f.height * 0.2).setPosition(f.x, 0.05, f.z));
+  for (const f of [sahur, tiger]) if (f.film || f === tiger) if (f.on) { tread(f, f.x, f.z, f.y || 0, f.height * 0.06, f.height * 0.25); blobMesh.setMatrixAt(blobs++, _m.makeScale(f.height * 0.2, 1, f.height * 0.2).setPosition(f.x, 0.05, f.z)); }
   for (const type in enemyMeshes) for (const part of enemyMeshes[type]) { flushPool(part.mesh, counts[type]); part.poses[0].needsUpdate = part.poses[1].needsUpdate = true; }
   for (const g of guards) if (g.active) blobMesh.setMatrixAt(blobs++, _m.makeScale(0.8, 1, 0.8).setPosition(g.x, 0.05, g.z));
   const lying = Math.max(0, -heroRoot.rotation.x), shade = (x, z, y, r) => { r /= 1 + y * 0.12; blobMesh.setMatrixAt(blobs++, _m.makeScale(r, 1, r).setPosition(x, 0.05, z)); };
   shade(hero.x - Math.sin(hero.yaw) * lying, hero.z - Math.cos(hero.yaw) * lying, hero.y, (1 + lying * 0.4) * hero.scale);
-  if (allyRoot.visible) shade(ally.x, ally.z, ally.y, CONFIG.ALLY.height * 0.27);
-  flushPool(blobMesh, blobs);
+  tread(hero, hero.x, hero.z, hero.y, 0.24 * hero.scale, 0.85 * hero.scale);
+  if (allyRoot.visible) { shade(ally.x, ally.z, ally.y, CONFIG.ALLY.height * 0.27); tread(ally, ally.x, ally.z, ally.y, 0.3, 1); }
+  flushPool(blobMesh, blobs); updateTerrain();
 
   let n = 0, m = 0;
   for (const s of shots) {
@@ -2877,7 +2941,7 @@ function startGame() {
   Object.assign(stats, { kills: 0, hurt: {}, orders: [], hung: 0, lostTo: null, won: false });
   for (const e of enemies) e.active = false; aliveCount = 0;
   for (const list of [shots, fakes, coins, particles, puddles, bolts, popups]) for (const o of list) o.life = 0;
-  clearSpecials();
+  clearSpecials(); terrain.fresh = true;
   for (const r of rings) { r.life = 0; r.mesh.visible = false; }
   for (const g of guards) { g.active = false; g.x = g.z = 0; g.root.visible = false; }
   ornaments.length = 0; freeSpots = shuffle(Array.from({ length: CONFIG.ORNAMENT.max }, (_, i) => i));
