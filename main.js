@@ -74,6 +74,7 @@ const CONFIG = {
   },
   COINS: { magnet: 4 },
   CAMERA: { distance: 11, height: 7.8, lookAhead: 5, fov: 62, orbit: 3.2, edgePan: 0.85, mouseLook: 0.0032 },
+  GROVE: { trees: 30, sapling: 0.35, wind: 1 }, // the L-system forest round the plaza: how many trees (0 = none), how grown they are on wave 1 (1 = fully), wind strength
   GROUND: { relief: 1, drifts: 1.5, prints: true, refill: 40 }, // displacement mapping: height of the relief (0 = flat), metres of snow round the edge, footprints and craters, seconds until they fill up
   FX: { particles: 420, coins: 130, projectiles: 130, snow: 1400, maxPixelRatio: 2, shake: 1 },
 };
@@ -558,6 +559,72 @@ function canvasTexture(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
+/* L-system trees. Every species is a tiny grammar: each generation rewrites all letters by `rules`, then a turtle walks the final text.
+   F/G long and short branch, L leaf, & ^ pitch, + - turn, / roll, ! thinner and shorter, [ ] go out on a side branch and come back. */
+const SPECIES = {
+  oak: { axiom: 'A', generations: 5, end: 'F', angle: 27, roll: 40, width: 0.12, thin: 0.68, short: 0.84, bark: 0x9a7f92, snow: 0.8,
+    rules: { A: ['F![&A]///[&A]///[&A]', 'F![&A]////[^A]', 'F![&A]//[-A]///[&&A]'] } },
+  pine: { axiom: 'FA', generations: 9, end: 'L', angle: 38, roll: 61, width: 0.13, thin: 0.86, short: 0.86, bark: 0x6b4a38, snow: 0.45, leaf: 0x3fa35e, leafSize: [0.42, 0.95],
+    rules: { A: ['G[&&B]/[&&B]/[&&B]/[&&B]/[&&B]/[&&B]//!A'], B: ['G[+L][-L]G[+L][-L]L', 'G[+L][-L]GL'] } },
+  money: { axiom: 'A', generations: 4, end: 'F[&L][^L]//[&L]//[-L]', angle: 30, roll: 40, width: 0.14, thin: 0.7, short: 0.8, bark: 0x9a6a3c, snow: 0, leaf: 0x8dffa8, leafSize: [0.42, 0.85], note: true,
+    rules: { A: ['F![&A]///[&A]///[&A]', 'F![&A]//[^A]////[&A]', 'F![&A]///[+A]///[-A]'] } },
+};
+const grove = { grown: 0, uniforms: { grown: { value: 0 }, wind: { value: 0 } } };
+function growText(spec, random) {
+  let text = spec.axiom;
+  for (let g = 0; g < spec.generations; g++) text = text.replace(/[A-E]/g, k => { const list = spec.rules[k]; return list[random() * list.length | 0]; });
+  return text.replace(/[A-E]/g, spec.end);
+}
+function growTree(spec, random) {
+  const position = [], normal = [], color = [], root = [], born = [], index = [], bark = new THREE.Color(spec.bark), leaf = new THREE.Color(spec.leaf ?? 0), stack = [], rad = Math.PI / 180;
+  let t = { p: new THREE.Vector3(), q: new THREE.Quaternion(), w: spec.width, l: 1, age: 0 }, oldest = 0, tall = 0, wide = 0;
+  const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1), n = new THREE.Vector3(), v = new THREE.Vector3(), turn = new THREE.Quaternion();
+  const vertex = (at, dir, tint, from, age) => { position.push(at.x, at.y, at.z); normal.push(dir.x, dir.y, dir.z); color.push(tint.r, tint.g, tint.b); root.push(from.x, from.y, from.z); born.push(age); tall = Math.max(tall, at.y); wide = Math.max(wide, Math.hypot(at.x, at.z)); return position.length / 3 - 1; };
+  const rotate = (axis, degrees) => t.q.multiply(turn.setFromAxisAngle(axis, degrees * rad * (0.85 + random() * 0.3)));
+  const branch = length => {
+    const from = t.p.clone(), end = from.clone().addScaledVector(v.copy(Y).applyQuaternion(t.q), length * t.l), sides = t.w > spec.width * 0.45 ? 5 : 3, first = position.length / 3;
+    for (let i = 0; i < sides; i++) { const a = i / sides * TAU; n.set(Math.sin(a), 0, Math.cos(a)).applyQuaternion(t.q); vertex(v.copy(from).addScaledVector(n, t.w), n, bark, from, t.age); vertex(v.copy(end).addScaledVector(n, t.w * spec.thin), n, bark, from, t.age); }
+    for (let i = 0; i < sides; i++) { const a = first + i * 2, b = first + (i + 1) % sides * 2; index.push(a, b, a + 1, b, b + 1, a + 1); }
+    t.p.copy(end); t.age++; oldest = Math.max(oldest, t.age);
+  };
+  const blade = () => { // a bent diamond of pine needles, or a banknote
+    const [w, l] = spec.leafSize, from = t.p.clone(), tint = leaf.clone().multiplyScalar((spec.note ? 1.6 : 0.75) + random() * 0.5), at = (x, y, z) => v.set(x, y, z).multiplyScalar(Math.max(0.35, t.l)).applyQuaternion(t.q).add(from); n.copy(Z).applyQuaternion(t.q); if (n.y < 0) n.negate();
+    const corners = spec.note ? [[-w / 2, 0, 0], [w / 2, 0, 0], [-w / 2, l, -0.12], [w / 2, l, -0.12]] : [[0, 0, 0], [w / 2, l * 0.45, 0.04], [-w / 2, l * 0.45, 0.04], [0, l, -0.08]];
+    const [a, b, d, e] = corners.map((k, i) => vertex(at(...k), n, spec.note && i > 1 ? tint.clone().multiplyScalar(0.6) : tint, from, t.age)); index.push(a, b, d, b, e, d); oldest = Math.max(oldest, t.age + 1);
+  };
+  for (const letter of growText(spec, random)) {
+    if (letter === 'F') branch(1); else if (letter === 'G') branch(0.5); else if (letter === 'L') blade();
+    else if (letter === '&') rotate(X, spec.angle); else if (letter === '^') rotate(X, -spec.angle); else if (letter === '+') rotate(Z, spec.angle); else if (letter === '-') rotate(Z, -spec.angle); else if (letter === '/') rotate(Y, spec.roll);
+    else if (letter === '!') { t.w *= spec.thin; t.l *= spec.short; }
+    else if (letter === '[') stack.push({ p: t.p.clone(), q: t.q.clone(), w: t.w, l: t.l, age: t.age }); else if (letter === ']') t = stack.pop();
+  }
+  const g = new THREE.BufferGeometry(); // one metre tall, so a tree is simply scaled to its height
+  for (const [name, list, size, k] of [['position', position, 3, 1 / tall], ['normal', normal, 3, 1], ['color', color, 3, 1], ['root', root, 3, 1 / tall], ['born', born, 1, 1 / oldest]]) g.setAttribute(name, new THREE.Float32BufferAttribute(list.map(x => x * k), size));
+  g.setIndex(index); g.userData.steps = oldest; g.userData.wide = wide / tall; return g;
+}
+function buildGrove() {
+  let seed = 20; const random = () => { seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; // the same forest every time
+  const spots = { oak: [], pine: [], money: [] }, total = CONFIG.GROVE.trees, lane = a => { const d = Math.abs(((a - Math.PI / 16) % (Math.PI / 2) + Math.PI / 2 + Math.PI / 4) % (Math.PI / 2) - Math.PI / 4); return Math.sin(d); };
+  for (let i = 0; i < Math.min(8, total); i++) { const a = Math.PI / 16 + (i >> 1) * Math.PI / 2, side = i % 2 ? 7.5 : -7.5; spots.money.push([Math.sin(a) * 42.6 + Math.cos(a) * side, Math.cos(a) * 42.6 - Math.sin(a) * side, 8.2 + random() * 1.6]); } // a pair at every gate
+  for (let i = 8; i < total; i++) { const a = (i + random() * 0.6) / (total - 8) * TAU, out = 56 + random() * 5; if (lane(a) * out > 9) spots[i % 5 < 2 ? 'oak' : 'pine'].push([Math.sin(a) * out, Math.cos(a) * out, 17 + random() * 7]); } // the tall ones look over the roofs, never so wide that twigs come out of a shop front
+  for (const name in SPECIES) for (let kind = 0; kind < 2; kind++) {
+    const list = spots[name].filter((_, i) => i % 2 === kind); if (!list.length) continue;
+    const spec = SPECIES[name], geometry = growTree(spec, random), material = new THREE.MeshLambertMaterial({ vertexColors: true, side: spec.leaf ? THREE.DoubleSide : THREE.FrontSide });
+    material.onBeforeCompile = shader => { // branches come out of their parent one after another; snow settles on whatever faces up
+      Object.assign(shader.uniforms, grove.uniforms);
+      shader.vertexShader = 'attribute vec3 root; attribute float born; uniform float grown, wind;\n' + shader.vertexShader
+        .replace('#include <color_vertex>', `#include <color_vertex>
+ vColor.rgb = mix(vColor.rgb, vec3(.86, .91, 1.), smoothstep(.35, .85, normal.y) * ${spec.snow.toFixed(2)});`)
+        .replace('#include <begin_vertex>', `float open = clamp((grown * ${(1 + 1.5 / geometry.userData.steps).toFixed(4)} - born) * ${(geometry.userData.steps / 1.5).toFixed(3)}, 0., 1.); vec3 transformed = mix(root, position, open * open * (3. - 2. * open));
+          float sway = (sin(wind + instanceMatrix[3].x) + .4 * sin(wind * 2.7 + position.x * 9.)) * position.y * position.y * .022; transformed.xz += vec2(sway, sway * .5);`);
+    };
+    material.customProgramCacheKey = () => 'grove' + geometry.userData.steps + name;
+    const mesh = new THREE.InstancedMesh(geometry, material, list.length); mesh.frustumCulled = false;
+    list.forEach(([x, z, height], i) => mesh.setMatrixAt(i, _m.makeRotationY(random() * TAU).scale(_s.setScalar(spec.note ? height : Math.min(height, (Math.hypot(x, z) - 45.5) / geometry.userData.wide))).setPosition(x, 0, z))); scene.add(mesh);
+  }
+}
+// Fully grown on the title screen; in a game they start as saplings and are done by the time of the final boss.
+const groveTarget = () => game.state === 'title' ? 1 : Math.min(1, CONFIG.GROVE.sapling + (1 - CONFIG.GROVE.sapling) * (wave.n - 1 + (wave.phase === 'shop' ? 1 : 0)) / 5);
 function buildEnvironment() {
   const groundTex = canvasTexture(1024, 1024, (g, w) => {
     g.fillStyle = '#d5def5'; g.fillRect(0, 0, w, w);
@@ -662,6 +729,7 @@ function buildEnvironment() {
     fragmentShader: `void main() { float d = length(gl_PointCoord - .5); gl_FragColor = vec4(1., 1., 1., smoothstep(.5, .15, d) * .8); }`,
   });
   const snow = new THREE.Points(snowGeo, snowMaterial); snow.frustumCulled = false; scene.add(snow);
+  buildGrove();
 }
 
 /* ============================================================ INPUT */
@@ -2735,6 +2803,7 @@ function updateCamera(rdt) {
 }
 const mood = { dark: 0, disco: 0, surge: 0, slip: 0 };
 function updateMood(rdt) {
+  grove.grown = damp(grove.grown, groveTarget(), 0.7, rdt); grove.uniforms.grown.value = grove.grown; grove.uniforms.wind.value += rdt * 1.1 * CONFIG.GROVE.wind;
   const on = chaos.on, live = game.state === 'play';
   for (const [k, v] of [['dark', on.blackout], ['disco', on.disco], ['surge', on.surge], ['slip', on.slippery]]) mood[k] = damp(mood[k], live && v ? 1 : 0, 5, rdt);
   const calmFinale = cut.shot === 'stand' || cut.shot === 'sign' || cut.shot === 'ask' || cut.shot === 'buy' || cut.shot === 'sealed';
@@ -2950,7 +3019,7 @@ function startGame() {
   endChaos(); chaos.last = []; chaos.deck = []; chaos.timer = CONFIG.CHAOS.firstDelay; cam.yaw = 0; cam.kick = 0; input.lastMouse = -99; input.keys.clear(); ui.hurt = 0; buyTicket++;
   for (const id of ['title', 'over', 'paused', 'buy']) $(id).hidden = true;
   $('hud').hidden = false; $('touch').hidden = !input.touch; document.activeElement.blur(); clock.last = performance.now();
-  startWave(1); announce('Buy the North Pole', 'Protect the tree from the slop');
+  startWave(1); grove.grown = groveTarget(); announce('Buy the North Pole', 'Protect the tree from the slop');
 }
 
 /* ---- Main loop ---- */

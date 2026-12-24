@@ -193,6 +193,7 @@ Useful settings in `CONFIG`:
 | `SAHUR`, `ENEMIES.sahur` | Sahur's size, health and damage |
 | `CLIPS` | Song files and their volumes |
 | `GROUND` | Snow relief: its height (0 is flat), drift height, footprints on or off, and how fast they fill up |
+| `GROVE` | The L-system forest: number of trees (0 removes it), how grown it is on wave 1, and wind |
 | `FLEX` | How bendy the characters are: 0 is stiff, 1.4 is rubbery |
 
 ## How it works
@@ -201,6 +202,7 @@ Useful settings in `CONFIG`:
 - Mukhathala Sravanan, Pacha Marco, Sahur and Tiger Muthuvel Pandian have real skeletons. Their poses run through springs, and their arms and legs are solved from hand and foot positions. Sravanan's shawl is simulated cloth, and Marco's belly has its own bone and physics.
 - The cutscenes are played live in the game world with scripted cameras, so there are no video files.
 - The ground is displacement mapped. A height texture on the graphics card raises the snow and drifts and sinks the tile grooves; footprints, snowman tracks and slam craters are pressed into it as you play, and slowly fill up again. It is only for looks and does not affect movement.
+- The forest round the plaza is grown by an L-system: each species in `SPECIES` is a small set of rewriting rules, and a turtle turns the resulting text into branches and leaves. Oaks and pines stand behind the shops and money trees flank the gates. They start as saplings on wave 1, grow branch by branch with every wave you clear, and are full-grown by wave 6. They are only for looks.
 - Naqli Bhai is Sheru's model with the suit dyed black in the shader.
 - Enemies, projectiles, coins and particles are pooled and instanced, so large crowds need few draw calls.
 - The jingle and sound effects are generated with WebAudio. Eight song clips in `sounds/` play for Gangster Entry, Giant Bhai, Sravanan, the four bosses and the finale. Sahur's breakout and the finale are cut to the beat of their songs.
